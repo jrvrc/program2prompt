@@ -50,8 +50,11 @@ Build `program2prompt`: a deterministic pipeline that compiles a binary into a c
 - **Mandatory determinism test:** Run the full `extract → graph → plan → render` pipeline twice on the same fixture binary (and mock/recorded `zword` JSON fixtures for CI) and assert byte-for-byte identical SHA-256 hashes for `graph.json`, `plan.json`, and rendered prompt(s).
 - Keep fixture tests working without requiring `zword` in CI by defining a clean `Extractor` trait with a `ZwordCliExtractor` and a `FixtureExtractor`.
 - Test untrusted-string fencing with adversarial prompt-injection payloads containing closing delimiter tags.
+- Whenever editing `skills/program2prompt/SKILL.md`, keep its YAML frontmatter valid (name matches folder, description <= 1024 chars) and the file concise (< 500 lines).
 
 ## Workflow
 - Work in small, reviewable commits on the current task only.
 - Do not add `map_reduce`, Joern, or LLM API client code in v1 until `full`, `slice`, and `skeleton` pass determinism tests end-to-end.
-- Keep `README.md` accurate to implemented flags only—never document unimplemented features as working.
+- Keep `README.md` and `skills/program2prompt/SKILL.md` accurate to implemented flags, modes, schemas, and workflows only—never document unimplemented features as working.
+- Whenever CLI flags, modes, output schemas, pruning accounting, or safety rules change, update `skills/program2prompt/SKILL.md` and `README.md` in the same commit and cross-check commands against `program2prompt --help`.
+- Whenever `zword` CLI integration or verified upstream behavior changes, update `docs/zword-cli.md` in the same commit.
