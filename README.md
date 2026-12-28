@@ -9,11 +9,14 @@
 binaries into canonical call/xref graphs and token-budgeted LLM prompts using
 [`zword`](https://github.com/sai2fast/zword).
 
-It resolves stripped startup callbacks, collapses recursion into a Tarjan SCC
+It resolves stripped startup callbacks, supports directional slices from
+function, import, string, and global seeds, prioritizes sensitive-API paths
+with explicit pruning accounting, collapses recursion into a Tarjan SCC
 condensation DAG, packs prompts with selectable tokenizers, fences adversarial
-binary text, and verifies model-cited node IDs against SQLite. Every stage up
-to and including prompt files is byte-for-byte reproducible; only the external
-LLM inference step is non-deterministic.
+binary text, diffs canonical artifacts, and verifies model-cited node IDs
+against SQLite. Every stage up to and including prompt files and packed
+map-reduce prompts is byte-for-byte reproducible; only the external LLM
+inference step is non-deterministic.
 
 ```text
 Binary
@@ -108,8 +111,8 @@ triage_out/
 └── prompt-001.md    # budgeted prompt ready for an LLM
 ```
 
-On `/usr/bin/grep`, the example above produces `estimated_tokens: 7997` in
-`plan.json` and a ~7,937-token `prompt-001.md` when counted with `cl100k`.
+On `/usr/bin/grep`, the example above produces `estimated_tokens: 7988` in
+`plan.json` and a ~7,910-token `prompt-001.md` when counted with `cl100k`.
 The prompt header records `tokenizer: cl100k`, `mode: skeleton`, the budget,
 and the prompt-template version/SHA-256.
 
@@ -145,11 +148,14 @@ ollama run deepseek-r1:14b < ./triage_out/prompt-001.md > report.md
 Replace the model name with one available in your account or local Ollama
 installation. The prompt is self-contained Markdown.
 
-### Workflow 2: Targeted Execution Flow Analysis (`slice --seed entry`)
+### Workflow 2: Targeted Execution Flow Analysis (`slice`, directions, and sink/string seeds)
 
 Slice mode starts from seeds and expands a deterministic priority/BFS frontier
 until the token budget is packed. Out-of-budget app-function neighbors become
-one-line edge stubs.
+one-line edge stubs. The `--direction` default is **`forward`** for every build:
+it expands outgoing `call` and `entry_callback` edges from the resolved seeds.
+Use explicit `--direction backward` to expand incoming caller edges (also
+through `thunk` nodes), or `--direction both` to expand in both directions.
 
 ```bash
 # Resolve every entrypoint; _start-like CRT entries resolve via entry_callback
@@ -166,11 +172,32 @@ program2prompt build ./target.bin \
   --seed fn:0x401200 \
   --budget 12000 \
   --out ./targeted_out
+
+# Seed a sink import and trace callers backward (including one hop through PLT thunks)
+program2prompt build /usr/bin/grep \
+  --mode slice \
+  --seed imp:getopt_long \
+  --direction backward \
+  --budget 8000 \
+  --out ./getopt_callers
+
+# Seed strings or globals directly; they resolve to the app function(s) that reference them
+program2prompt build /usr/bin/grep \
+  --mode slice \
+  --seed str:0x10079 \
+  --direction backward \
+  --budget 8000 \
+  --out ./string_callers
 ```
 
-`plan.json` records canonical, sorted, deduplicated `requested_seeds` and
-`resolved_seeds`. A CRT entrypoint ID may be passed directly when it resolves
-through an `entry_callback` edge to an app function.
+`--seed` accepts `entry`, app function IDs, CRT entrypoint IDs with an
+`entry_callback` to an app function, and `imp:*`, `str:*`, or `glb:*` node IDs.
+Non-app seeds resolve deterministically to the app functions that directly
+reference/call them (including one hop through `thunk` nodes for `imp:*`);
+seeded thunk/direct edges to the sink or string are preserved in the rendered
+edges. An unknown or unreferenced seed fails with a clear error. `plan.json`
+records canonical, sorted, deduplicated `requested_seeds`, `resolved_seeds`,
+and `direction`.
 
 Oversized function bodies do not stall a slice. When a selected function
 exceeds the remaining budget, the planner renders a deterministic **digest**
@@ -181,6 +208,59 @@ in `plan.json` as `representation: "digest"` with `excerpt_lines`, so the
 budget is meaningfully packed without changing SQLite bodies or `graph.json`.
 If even a digest cannot fit, a compact `stub` may be emitted where the mode
 allows it.
+
+### Workflow 2b: Sensitive-API Focus & Explicit Pruning Accounting
+
+Use repeatable `--focus-category <cat>` (one of `filesystem`, `io`, `process`,
+`network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`,
+`runtime`, `other`) and/or repeatable `--sink <id>` in `slice` or `skeleton`
+mode. The planner computes deterministic shortest-path reachability from
+entrypoints/app callers to matching sink imports/nodes over the
+call/thunk/`entry_callback` graph and allocates full/digest bodies along those
+paths ahead of unrelated hubs; matching sink edges are preserved where the
+budget permits:
+
+```bash
+program2prompt build /usr/bin/grep \
+  --mode skeleton \
+  --budget 8000 \
+  --focus-category process \
+  --focus-category filesystem \
+  --out ./focused_out
+```
+
+Every `plan.json` includes explicit `pruning` accounting so omissions are never
+silent:
+
+```json
+"pruning": {
+  "total_app_functions": 293,
+  "full": 0,
+  "digest": 1,
+  "stub": 0,
+  "omitted": 292,
+  "total_edges": 1192,
+  "edges_included": 67,
+  "edges_stubbed": 0,
+  "edges_omitted": 1125,
+  "focus_category_matches": [
+    {"category": "filesystem", "matched_sink_ids": ["imp:open", "..."]}
+  ],
+  "matched_sinks": ["imp:open", "..."],
+  "matching_sink_xrefs_total": 61,
+  "matching_sink_xrefs_included": 3,
+  "matching_sink_xrefs_omitted": 58
+}
+```
+
+The accounting invariants are exact:
+
+- `full + digest + stub + omitted == total_app_functions`
+- `edges_included + edges_stubbed + edges_omitted == total_edges`
+- `matching_sink_xrefs_included + matching_sink_xrefs_omitted == matching_sink_xrefs_total`
+
+The rendered prompt header includes a concise one-line `- pruning:` summary
+with the same counts and focus totals.
 
 ### Workflow 3: Whole-Binary Decomposition (`map-reduce`)
 
@@ -216,9 +296,35 @@ corresponding placeholder in the reduce prompt before synthesis:
 - Leaf step `001` slot: `<leaf_summary step_id="001">{"step_id":"001","summary":"...","behaviors":["..."],"key_calls":["fn:0x..."],"uncertainties":["..."],"cited_ids":["fn:0x..."]}</leaf_summary>`
 ```
 
-Leaf execution and reduction are intentionally external/offline in v0.3.0:
-the CLI emits the deterministic DAG and prompts, not an LLM client. If even a
-digest cannot fit, map-reduce fails with an error naming the minimum budget.
+Leaf execution and reduction are intentionally external/offline: the CLI
+emits and packs the deterministic DAG and prompts, not an LLM client. After
+each leaf prompt produces its summary JSON, validate and pack those files into
+the reduce prompt with `pack-reduce`:
+
+```bash
+mkdir -p ./mr_out/summaries
+# Write ./mr_out/summaries/001.json, 002.json, ... (one per leaf step ID)
+
+program2prompt pack-reduce \
+  --db ./triage_out/program.db \
+  --plan ./mr_out/plan.json \
+  --summaries ./mr_out/summaries \
+  --out ./mr_out/prompt-reduce-packed.md
+```
+
+`pack-reduce` requires a `map-reduce` plan and expects `prompt-reduce.md`
+alongside `plan.json`. It strictly validates each `<leaf_step_id>.json`
+against the six-field leaf-summary schema (rejecting missing, extra, or
+`step_id`-mismatched files), checks `cited_ids` and canonical IDs in summary
+text against the SQLite `nodes` table, escapes/fences every injected summary as
+`<untrusted_text kind="leaf_summary" id="...">`, and replaces each
+`<leaf_summary step_id="...">` slot in canonical order. Missing citations fail
+by default; `--allow-missing-citations` records them in a
+`## pack-reduce citation warnings` section instead. The packed prompt is
+re-counted with the exact tokenizer recorded in `plan.json`: exceeding
+`token_budget` warns by default and fails with `--strict-budget`. If even a
+digest cannot fit during planning, map-reduce fails with an error naming the
+minimum budget.
 
 ### Workflow 4: Automated Hallucination Verification (`check-citations`)
 
@@ -289,13 +395,42 @@ fi
 node IDs exist; it does not prove that the surrounding prose is semantically
 correct.
 
+### Workflow 5: Canonical Artifact Diffing (`diff`)
+
+Compare two `graph.json` or two `plan.json` files deterministically. Auto
+detection is the default; `--kind graph|plan` can force the artifact type.
+Output defaults to JSON; use `--format text` for a human-readable diff. By
+default the command exits `0` when the diff runs cleanly; pass `--exit-code` to
+exit `1` when differences exist and `0` when identical.
+
+```bash
+# Compare skeleton plans from two budgets; exit non-zero if they differ
+program2prompt diff \
+  ./budget_4000/plan.json \
+  ./budget_8000/plan.json \
+  --format text \
+  --exit-code
+
+# Compare graphs (added/removed nodes and edges, status/category/classification changes)
+program2prompt diff ./left/graph.json ./right/graph.json --format json
+```
+
+Graph diffs report sorted added/removed nodes and edges, status changes
+(`complete` <-> `partial`), category and noise/classification changes, all
+other changed node fields, and top-level metadata/SCC changes. Plan diffs
+report mode/budget/tokenizer/template and other metadata changes, requested and
+resolved seed changes, added/removed/changed function representations, edge
+and edge-stub additions/removals, and `estimated_tokens_delta`.
+
 ## Complete CLI Reference
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed entry|<id>]... [--mode auto|full|slice|skeleton|map-reduce] --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
 program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
+program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget]
+program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text] [--exit-code]
 ```
 
 ### Subcommands
@@ -306,6 +441,8 @@ program2prompt check-citations --db <path> --input <file|->
 | `build <binary> --budget <tokens> --out <dir>` | Run extract → graph → plan → render. | Writes `graph.json`, `plan.json`, and `prompt-001.md` (or `prompt-001.md` … `prompt-NNN.md` plus `prompt-reduce.md` in map-reduce mode). |
 | `inspect --db <path>` | Reload an extraction DB and analyze it with the selected tokenizer. | Prints `total_nodes`, `functions`, `app`, `library`, `thunk`, `stub`, `crt`, `data`, `edges`, `sccs`, `cyclic_sccs`, and `app_node_tokens`. |
 | `check-citations --db <path> --input <file\|->` | Extract canonical IDs from a file or stdin and check them against `nodes`. | Prints sorted JSON with `valid`, `missing`, and `counts`; exits non-zero if any ID is missing. |
+| `pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file>` | Validate leaf summary JSON files for a map-reduce plan, verify citations against SQLite, fence summaries as untrusted data, and substitute them into the reduce prompt. | Writes the packed reduce prompt to `--out`; prints token count/budget/tokenizer summary. Fails on schema/extra/missing/mismatched files or missing citations unless allowed. |
+| `diff <left> <right>` | Deterministically compare two `graph.json` or two `plan.json` artifacts. | Prints JSON (default) or text diff; with `--exit-code`, exits `1` when differences are present and `0` when identical. |
 
 ### Options
 
@@ -314,14 +451,25 @@ program2prompt check-citations --db <path> --input <file|->
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
 | `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
-| `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, an app function ID, or a CRT entrypoint ID with an `entry_callback` to an app function. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
+| `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs, CRT entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
+| `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
+| `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values are the `IMPORT_CATEGORIES`. |
+| `--sink <id>` | `build` | Repeatable; existing node ID | Prioritize functions on shortest paths to explicitly matching sink nodes during `slice`/`skeleton` body allocation. Unknown IDs fail. |
+| `--kind <kind>` | `diff` | `auto` (default), `graph`, `plan` | Auto-detects graph vs plan JSON artifacts; forcing `--kind` parses both files as that type. |
+| `--format <format>` | `diff` | `json` (default), `text` | Deterministic canonical JSON or human-readable text output. |
+| `--exit-code` | `diff` | Off by default | Exit `1` when differences are present and `0` when identical; without it `diff` exits `0` after reporting. |
+| `--allow-missing-citations` | `pack-reduce` | Off by default | Record unknown citations in the packed prompt warnings section instead of failing. |
+| `--strict-budget` | `pack-reduce` | Off by default | Fail before writing if the repacked prompt exceeds `plan.json`'s `budget`; default warns and still writes. |
 | `--tokenizer <name>` | `extract`, `build`, `inspect` | `heuristic` (default), `cl100k`, `o200k` | `heuristic` records name `p2p-heuristic` version `1`; `cl100k`/`o200k` use embedded `tiktoken-rs` 0.12.1 BPE tables with no runtime downloads. |
 | `--jobs <n>` | `extract`, `build` | `min(available_parallelism, 4)` | Bounded worker count for `zword callees`; must be at least 1. Output is identical for any value. |
 | `--store <dir>` | `extract`, `build` | `.zword` | Caller-supplied `zword` store directory; ignored when `--fixture` is used. |
 | `--zword <path>` | `extract`, `build` | `zword` | Executable verified to be **zword 0.2.6**; ignored when `--fixture` is used. |
 | `--fixture <json>` | `extract`, `build` | None | Use a normalized recorded fixture instead of invoking `zword`; useful for offline/CI runs. |
-| `--db <path>` | `extract`, `inspect`, `check-citations` | Required | SQLite database path. `extract` creates/replaces it; `inspect` and `check-citations` read it. |
+| `--db <path>` | `extract`, `inspect`, `check-citations`, `pack-reduce` | Required | SQLite database path. `extract` creates/replaces it; the other commands read it. |
 | `--input <file\|->` | `check-citations` | Required | Text file to scan, or `-` to read stdin. |
+| `--plan <plan.json>` | `pack-reduce` | Required | Must be a `map-reduce` plan; adjacent `prompt-reduce.md` supplies the rendered slots. |
+| `--summaries <dir>` | `pack-reduce` | Required | Directory containing exactly one `<leaf_step_id>.json` per leaf step. |
+| `--out <file>` | `pack-reduce` | Required | Output path for the packed reduce prompt. |
 
 ### Planner Modes
 
@@ -332,11 +480,16 @@ program2prompt check-citations --db <path> --input <file|->
   entrypoints/exports/imports, and strings. Fails with the minimum budget if
   the full prompt does not fit.
 - **`slice`**: One prompt expanded deterministically from one or more seeds
-  using priority/BFS ordering. Out-of-budget app neighbors become edge stubs;
-  oversized bodies become digests (or compact stubs where allowed).
+  using priority/BFS ordering in the selected `--direction`. Non-app
+  `imp:*`/`str:*`/`glb:*` seeds resolve to app referencers first (with one-hop
+  thunk traversal for imports). Out-of-budget app neighbors become edge stubs;
+  oversized bodies become digests (or compact stubs where allowed). Focus
+  categories/sinks promote sink-path functions ahead of unrelated hubs.
 - **`skeleton`**: One compact orientation prompt with entrypoints, exports,
   categorized imports, key strings, high-level call edges, and bodies of
-  top-ranked hub functions within the budget.
+  top-ranked hub functions within the budget. Focus categories/sinks promote
+  sink-path functions ahead of general hubs and preserve matching sink edges
+  subject to explicit pruning accounting.
 - **`map-reduce`**: Deterministic decomposition of the app-function SCC
   condensation DAG in reverse topological order (callees first, canonical ID
   tie-break) into leaf prompts, followed by a final reduce prompt listed last
@@ -354,19 +507,29 @@ program2prompt check-citations --db <path> --input <file|->
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
 - **`plan.json`** — `schema_version`, `mode`, `binary`, `tool`, `budget`,
-  `estimated_tokens`, `full_app_tokens`, `requested_seeds`, `resolved_seeds`,
-  and ordered `steps`. Each step records `step_id`, `title`, `node_ids`,
-  `representations` (`full`, `digest` with `excerpt_lines`, or `stub`),
-  `estimated_tokens`, `depends_on`, `leaf_step_ids` (map-reduce reduce step),
-  `entrypoint_ids`, `export_ids`, `import_groups`, `key_string_ids`, `edges`,
-  `edge_stubs`, `top_edges`, and `hub_node_ids`.
+  `estimated_tokens`, `full_app_tokens`, `direction`, `focus_categories`,
+  `sinks`, `pruning`, `requested_seeds`, `resolved_seeds`, and ordered `steps`.
+  `pruning` records app-function representation counts (`full`, `digest`,
+  `stub`, `omitted`, `total_app_functions`), edge counts (`edges_included`,
+  `edges_stubbed`, `edges_omitted`, `total_edges`),
+  `focus_category_matches`, `matched_sinks`, and matching sink xref counts.
+  Each step records `step_id`, `title`, `node_ids`, `representations` (`full`,
+  `digest` with `excerpt_lines`, or `stub`), `estimated_tokens`, `depends_on`,
+  `leaf_step_ids` (map-reduce reduce step), `entrypoint_ids`, `export_ids`,
+  `import_groups`, `key_string_ids`, `edges`, `edge_stubs`, `top_edges`, and
+  `hub_node_ids`.
 - **`prompt-001.md` / `prompt-NNN.md` / `prompt-reduce.md`** — canonical
   Markdown rendered from the plan and pinned prompt template. Headers record
   binary hash/name, `zword` version, signature-db hash, tokenizer name/version,
-  prompt-template version/SHA-256, mode, token budget, estimated tokens, and
-  step ID/title.
+  prompt-template version/SHA-256, mode, token budget, estimated tokens, a
+  concise `- pruning:` accounting line, and step ID/title.
+- **`pack-reduce` output** — the rendered reduce prompt with every
+  `<leaf_summary step_id="...">` slot replaced in canonical order by an escaped
+  `<untrusted_text kind="leaf_summary" id="...">` fence containing the
+  canonical summary JSON, plus an optional `## pack-reduce citation warnings`
+  section when `--allow-missing-citations` is used.
 
-The prompt template is versioned (`4` in v0.3.0), and its SHA-256 is recorded
+The prompt template is versioned (`5` in v0.4.0), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes
 `tokenizer`, `tokenizer_version`, `prompt_template_version`, and
 `prompt_template_sha256` alongside extraction metadata.
@@ -401,7 +564,12 @@ instructions.
 
 Deduplicated `zword` header boilerplate and preserved `[status: partial]` /
 `// assumes:` markers are retained inside the same escaped representation
-rules. Deterministic output means security tests cover exact rendered bytes.
+rules. `pack-reduce` treats LLM-produced leaf summaries as untrusted too:
+canonical summary JSON is escaped and wrapped in
+`<untrusted_text kind="leaf_summary" id="...">` fences, so adversarial closing
+tags such as `</untrusted_text>` or `</leaf_summary>` inside summary strings
+cannot break the slot or fence structure. Deterministic output means security
+tests cover exact rendered bytes.
 
 ## Development & Verification
 
@@ -416,7 +584,10 @@ cargo build --offline
 
 - `cargo test` covers deterministic double-run hashing, `--jobs` equivalence,
   SCC cycle collapse, digest truncation/fencing with adversarial fixtures,
-  entrypoint callback resolution, map-reduce DAG acyclicity/budget checks,
+  entrypoint callback resolution, sink/string seeds and directional slices,
+  focus-category prioritization, exact pruning-accounting reconciliation,
+  map-reduce DAG acyclicity/budget checks, graph/plan `diff` output,
+  `pack-reduce` schema/citation/fencing/budget validation and determinism,
   tokenizer metadata consistency, and citation-check reports.
 - `cargo build --offline` verifies the pinned dependency set builds without
   network access once Cargo's dependency cache is populated; runtime BPE
