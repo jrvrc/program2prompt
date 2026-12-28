@@ -4,12 +4,18 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::db::BodyRecord;
 use crate::graph::imports::classify_import;
 use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
+use crate::render::{
+    build_digest_body, decompiled_body_line_count, quote_untrusted_inline, render_edge_lines,
+    render_stub_body, render_untrusted_value, split_zword_headers,
+};
 use crate::tokenizer::Tokenizer;
 
 const BASE_PROMPT_OVERHEAD_TOKENS: usize = 256;
 const NODE_RENDER_OVERHEAD_TOKENS: usize = 24;
+const DIGEST_BUDGET_SAFETY_TOKENS: usize = 256;
 const SKELETON_KEY_STRING_LIMIT: usize = 12;
 const SKELETON_TOP_EDGE_LIMIT: usize = 64;
 
@@ -40,10 +46,20 @@ pub struct ImportGroup {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlanRepresentation {
+    pub id: String,
+    pub representation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt_lines: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PlanStep {
     pub step_id: String,
     pub title: String,
     pub node_ids: Vec<String>,
+    pub representations: Vec<PlanRepresentation>,
+    pub estimated_tokens: usize,
     pub entrypoint_ids: Vec<String>,
     pub export_ids: Vec<String>,
     pub import_groups: Vec<ImportGroup>,
@@ -165,8 +181,148 @@ fn resolve_requested_seeds(
     ))
 }
 
+fn full_representation(id: &str) -> PlanRepresentation {
+    PlanRepresentation {
+        id: id.to_string(),
+        representation: "full".to_string(),
+        excerpt_lines: None,
+    }
+}
+
+fn body_text_for_digest(body: Option<&BodyRecord>) -> String {
+    body.map(|record| split_zword_headers(&record.text).1)
+        .unwrap_or_default()
+}
+
+fn node_prefix_for_estimate(node: &GraphNode, body: Option<&BodyRecord>) -> String {
+    let status = body
+        .map(|record| record.status.clone())
+        .filter(|status| !status.is_empty())
+        .unwrap_or_else(|| node.status.clone());
+    let mut out = format!(
+        "### `{}` — {} [status: {}]\n- scc: `{}`\n- relevance: {}\n- token_count: {}\n- topo_order: {}\n",
+        node.id,
+        quote_untrusted_inline(&node.name),
+        status,
+        node.scc_id.as_deref().unwrap_or("-"),
+        node.relevance,
+        node.token_count,
+        node.topo_order,
+    );
+    if let Some(body) = body {
+        for assume in &body.assumes {
+            out.push_str(&format!(
+                "- // assumes: {}\n",
+                quote_untrusted_inline(assume)
+            ));
+        }
+    }
+    out
+}
+
+fn digest_node_cost(
+    graph: &Graph,
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    excerpt_lines: usize,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    let body = bodies.get(&node.id);
+    let body_text = body_text_for_digest(body);
+    let digest = build_digest_body(graph, node, &body_text, excerpt_lines);
+    tokenizer.count_tokens(&node_prefix_for_estimate(node, body))
+        + tokenizer.count_tokens(&digest)
+        + DIGEST_BUDGET_SAFETY_TOKENS
+}
+
+fn stub_node_cost(
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    let body = bodies.get(&node.id);
+    tokenizer.count_tokens(&node_prefix_for_estimate(node, body))
+        + tokenizer.count_tokens(render_stub_body())
+        + 8
+}
+
+fn representation_node_cost(
+    graph: &Graph,
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    representation: &PlanRepresentation,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    match representation.representation.as_str() {
+        "digest" => digest_node_cost(
+            graph,
+            node,
+            bodies,
+            representation.excerpt_lines.unwrap_or(0),
+            tokenizer,
+        ),
+        "stub" => stub_node_cost(node, bodies, tokenizer),
+        _ => node.token_count + NODE_RENDER_OVERHEAD_TOKENS,
+    }
+}
+
+fn max_digest_lines_for_allowance(
+    graph: &Graph,
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    allowance: usize,
+    tokenizer: &dyn Tokenizer,
+) -> Option<usize> {
+    let total_lines = bodies
+        .get(&node.id)
+        .map(|record| decompiled_body_line_count(&record.text))
+        .unwrap_or(0);
+    if digest_node_cost(graph, node, bodies, 0, tokenizer) > allowance {
+        return None;
+    }
+    let mut low = 0usize;
+    let mut high = total_lines;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if digest_node_cost(graph, node, bodies, mid, tokenizer) <= allowance {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    Some(low)
+}
+
+fn select_representation_for_allowance(
+    graph: &Graph,
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    allowance: usize,
+    tokenizer: &dyn Tokenizer,
+) -> Option<PlanRepresentation> {
+    if node.token_count + NODE_RENDER_OVERHEAD_TOKENS <= allowance {
+        return Some(full_representation(&node.id));
+    }
+    if let Some(lines) = max_digest_lines_for_allowance(graph, node, bodies, allowance, tokenizer) {
+        return Some(PlanRepresentation {
+            id: node.id.clone(),
+            representation: "digest".to_string(),
+            excerpt_lines: Some(lines),
+        });
+    }
+    if stub_node_cost(node, bodies, tokenizer) <= allowance {
+        return Some(PlanRepresentation {
+            id: node.id.clone(),
+            representation: "stub".to_string(),
+            excerpt_lines: None,
+        });
+    }
+    None
+}
+
 pub fn build_plan(
     graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
     budget: usize,
     seeds: &[String],
     tokenizer: &dyn Tokenizer,
@@ -180,19 +336,20 @@ pub fn build_plan(
     let (requested_seeds, resolved_seeds) = resolve_requested_seeds(graph, &nodes_by_id, seeds)?;
 
     let full_step = make_full_step(graph);
-    let full_cost = estimate_plan_step(graph, &full_step, tokenizer);
+    let full_cost = estimate_plan_step_with_bodies(graph, bodies, &full_step, tokenizer);
 
-    let (mode, step, estimated_tokens) = if full_cost <= budget {
+    let (mode, mut step, estimated_tokens) = if full_cost <= budget {
         ("full", full_step, full_cost)
     } else if !resolved_seeds.is_empty() {
-        let step = make_slice_step(graph, &resolved_seeds, budget, tokenizer);
-        let estimate = estimate_plan_step(graph, &step, tokenizer);
+        let step = make_slice_step(graph, bodies, &resolved_seeds, budget, tokenizer);
+        let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
         ("slice", step, estimate)
     } else {
-        let step = make_skeleton_step(graph, budget, tokenizer);
-        let estimate = estimate_plan_step(graph, &step, tokenizer);
+        let step = make_skeleton_step(graph, bodies, budget, tokenizer);
+        let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
         ("skeleton", step, estimate)
     };
+    step.estimated_tokens = estimated_tokens;
 
     Ok(Plan {
         schema_version: 1,
@@ -320,15 +477,18 @@ fn import_groups(graph: &Graph, allowed: Option<&BTreeSet<String>>) -> Vec<Impor
 }
 
 fn make_full_step(graph: &Graph) -> PlanStep {
-    let node_ids = sorted_app_functions_by_render(graph)
+    let node_ids: Vec<String> = sorted_app_functions_by_render(graph)
         .into_iter()
         .map(|node| node.id.clone())
         .collect();
     let edges: Vec<PlanEdge> = graph.edges.iter().map(PlanEdge::from_graph).collect();
+    let representations = node_ids.iter().map(|id| full_representation(id)).collect();
     PlanStep {
         step_id: "001".to_string(),
         title: "Full app graph".to_string(),
         node_ids,
+        representations,
+        estimated_tokens: 0,
         entrypoint_ids: all_entries(graph),
         export_ids: all_exports(graph),
         import_groups: import_groups(graph, None),
@@ -382,6 +542,7 @@ fn call_neighbors(graph: &Graph) -> BTreeMap<String, BTreeSet<String>> {
 
 fn make_slice_step(
     graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
     seeds: &[String],
     budget: usize,
     tokenizer: &dyn Tokenizer,
@@ -402,19 +563,24 @@ fn make_slice_step(
     }
 
     let mut remaining = budget.saturating_sub(BASE_PROMPT_OVERHEAD_TOKENS);
-    let mut selected: BTreeSet<String> = BTreeSet::new();
+    let mut selected: BTreeMap<String, PlanRepresentation> = BTreeMap::new();
     let mut included_order: Vec<String> = Vec::new();
 
     while let Some(Reverse((depth, _, id))) = heap.pop() {
         let Some(node) = nodes_by_id.get(id.as_str()) else {
             continue;
         };
-        let cost = node.token_count + NODE_RENDER_OVERHEAD_TOKENS;
+        let Some(representation) =
+            select_representation_for_allowance(graph, node, bodies, remaining, tokenizer)
+        else {
+            continue;
+        };
+        let cost = representation_node_cost(graph, node, bodies, &representation, tokenizer);
         if cost > remaining {
             continue;
         }
         remaining -= cost;
-        selected.insert(id.clone());
+        selected.insert(id.clone(), representation);
         included_order.push(id.clone());
         if let Some(next) = neighbors.get(&id) {
             for neighbor in next {
@@ -427,18 +593,10 @@ fn make_slice_step(
         }
     }
 
-    let mut step = assemble_slice_step(graph, &selected);
-    let mut estimate = estimate_plan_step(graph, &step, tokenizer);
-    while estimate > budget && !included_order.is_empty() {
-        let removed = included_order.pop().expect("non-empty");
-        selected.remove(&removed);
-        step = assemble_slice_step(graph, &selected);
-        estimate = estimate_plan_step(graph, &step, tokenizer);
-    }
-    step
+    fit_slice_step_to_budget(graph, bodies, selected, included_order, budget, tokenizer)
 }
 
-fn assemble_slice_step(graph: &Graph, selected: &BTreeSet<String>) -> PlanStep {
+fn assemble_slice_step(graph: &Graph, selected: &BTreeMap<String, PlanRepresentation>) -> PlanStep {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
@@ -446,11 +604,15 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeSet<String>) -> PlanStep {
         .collect();
 
     let mut selected_nodes: Vec<&GraphNode> = selected
-        .iter()
+        .keys()
         .filter_map(|id| nodes_by_id.get(id.as_str()).copied())
         .collect();
     selected_nodes.sort_by_key(|node| body_sort_key(node));
     let node_ids: Vec<String> = selected_nodes.iter().map(|n| n.id.clone()).collect();
+    let representations: Vec<PlanRepresentation> = node_ids
+        .iter()
+        .filter_map(|id| selected.get(id).cloned())
+        .collect();
 
     let mut included_edges = BTreeSet::new();
     let mut stub_edges = BTreeSet::new();
@@ -458,8 +620,8 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeSet<String>) -> PlanStep {
     let mut referenced_strings = BTreeSet::new();
 
     for edge in &graph.edges {
-        let from_selected = selected.contains(&edge.from_id);
-        let to_selected = selected.contains(&edge.to_id);
+        let from_selected = selected.contains_key(&edge.from_id);
+        let to_selected = selected.contains_key(&edge.to_id);
         if from_selected {
             let target_is_app_function = nodes_by_id
                 .get(edge.to_id.as_str())
@@ -504,6 +666,8 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeSet<String>) -> PlanStep {
         step_id: "001".to_string(),
         title: "Seed slice".to_string(),
         node_ids,
+        representations,
+        estimated_tokens: 0,
         entrypoint_ids,
         export_ids,
         import_groups: import_groups(graph, Some(&referenced_imports)),
@@ -513,6 +677,125 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeSet<String>) -> PlanStep {
         top_edges: Vec::new(),
         hub_node_ids: Vec::new(),
     }
+}
+
+fn estimate_selected(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    selected: &BTreeMap<String, PlanRepresentation>,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    let step = assemble_slice_step(graph, selected);
+    estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer)
+}
+
+fn fit_slice_step_to_budget(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    mut selected: BTreeMap<String, PlanRepresentation>,
+    mut included_order: Vec<String>,
+    budget: usize,
+    tokenizer: &dyn Tokenizer,
+) -> PlanStep {
+    // First shrink digest excerpts or drop nodes until the step fits.
+    loop {
+        let estimate = estimate_selected(graph, bodies, &selected, tokenizer);
+        if estimate <= budget {
+            break;
+        }
+        let mut adjusted = false;
+        for id in included_order.iter().rev() {
+            let Some(rep) = selected.get(id) else {
+                continue;
+            };
+            if rep.representation != "digest" {
+                continue;
+            }
+            let current = rep.excerpt_lines.unwrap_or(0);
+            if current == 0 {
+                continue;
+            }
+            let mut zero = rep.clone();
+            zero.excerpt_lines = Some(0);
+            let saved = selected.insert(id.clone(), zero);
+            let at_zero = estimate_selected(graph, bodies, &selected, tokenizer);
+            if at_zero > budget {
+                // Keep excerpt at zero and let the outer loop remove/trim more.
+                adjusted = true;
+                break;
+            }
+            let mut low = 0usize;
+            let mut high = current;
+            while low < high {
+                let mid = low + (high - low).div_ceil(2);
+                let mut trial = saved.clone().expect("representation exists");
+                trial.excerpt_lines = Some(mid);
+                selected.insert(id.clone(), trial);
+                if estimate_selected(graph, bodies, &selected, tokenizer) <= budget {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            let mut chosen = saved.expect("representation exists");
+            chosen.excerpt_lines = Some(low);
+            selected.insert(id.clone(), chosen);
+            adjusted = true;
+            break;
+        }
+        if adjusted {
+            continue;
+        }
+        let Some(removed) = included_order.pop() else {
+            break;
+        };
+        selected.remove(&removed);
+    }
+
+    // Spend any leftover budget by expanding digest excerpts again.
+    loop {
+        let mut expanded = false;
+        for id in included_order.clone() {
+            let Some(rep) = selected.get(&id).cloned() else {
+                continue;
+            };
+            if rep.representation != "digest" {
+                continue;
+            }
+            let current = rep.excerpt_lines.unwrap_or(0);
+            let total = bodies
+                .get(&id)
+                .map(|record| decompiled_body_line_count(&record.text))
+                .unwrap_or(0);
+            if current >= total {
+                continue;
+            }
+            let mut low = current;
+            let mut high = total;
+            while low < high {
+                let mid = low + (high - low).div_ceil(2);
+                let mut trial = rep.clone();
+                trial.excerpt_lines = Some(mid);
+                selected.insert(id.clone(), trial);
+                if estimate_selected(graph, bodies, &selected, tokenizer) <= budget {
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            let mut chosen = rep.clone();
+            chosen.excerpt_lines = Some(low);
+            selected.insert(id.clone(), chosen);
+            if low > current {
+                expanded = true;
+            }
+        }
+        if !expanded {
+            break;
+        }
+    }
+
+    assemble_slice_step(graph, &selected)
 }
 
 fn skeleton_key_strings(graph: &Graph) -> Vec<String> {
@@ -569,7 +852,12 @@ fn skeleton_top_edges(graph: &Graph) -> Vec<PlanEdge> {
     edges.into_iter().map(PlanEdge::from_graph).collect()
 }
 
-fn make_skeleton_step(graph: &Graph, budget: usize, tokenizer: &dyn Tokenizer) -> PlanStep {
+fn make_skeleton_step(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    budget: usize,
+    tokenizer: &dyn Tokenizer,
+) -> PlanStep {
     let mut hubs: Vec<&GraphNode> = graph
         .nodes
         .iter()
@@ -581,6 +869,8 @@ fn make_skeleton_step(graph: &Graph, budget: usize, tokenizer: &dyn Tokenizer) -
         step_id: "001".to_string(),
         title: "Skeleton".to_string(),
         node_ids: Vec::new(),
+        representations: Vec::new(),
+        estimated_tokens: 0,
         entrypoint_ids: app_entries(graph),
         export_ids: app_exports(graph),
         import_groups: import_groups(graph, None),
@@ -593,51 +883,84 @@ fn make_skeleton_step(graph: &Graph, budget: usize, tokenizer: &dyn Tokenizer) -
 
     let reserve_for_hubs = budget / 4;
     let fixed_limit = budget.saturating_sub(reserve_for_hubs);
-    trim_fixed_sections(graph, &mut step, tokenizer, fixed_limit);
+    trim_fixed_sections(graph, bodies, &mut step, tokenizer, fixed_limit);
 
-    let fixed_estimate = estimate_plan_step(graph, &step, tokenizer);
+    let fixed_estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
     let mut remaining = budget.saturating_sub(fixed_estimate);
     for hub in hubs {
-        let cost = hub.token_count + NODE_RENDER_OVERHEAD_TOKENS;
-        if cost <= remaining {
-            remaining -= cost;
-            step.hub_node_ids.push(hub.id.clone());
-            step.node_ids.push(hub.id.clone());
+        let Some(representation) =
+            select_representation_for_allowance(graph, hub, bodies, remaining, tokenizer)
+        else {
+            continue;
+        };
+        let cost = representation_node_cost(graph, hub, bodies, &representation, tokenizer);
+        if cost > remaining {
+            continue;
         }
+        remaining -= cost;
+        step.hub_node_ids.push(hub.id.clone());
+        step.node_ids.push(hub.id.clone());
+        step.representations.push(representation);
     }
 
-    let mut estimate = estimate_plan_step(graph, &step, tokenizer);
+    let mut estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
     while estimate > budget {
         let mut changed = false;
-        if step.hub_node_ids.pop().is_some() {
-            step.node_ids.pop();
-            changed = true;
-        } else if step.top_edges.pop().is_some() || step.key_string_ids.pop().is_some() {
-            changed = true;
-        } else if let Some(group) = step.import_groups.last_mut() {
-            if group.ids.pop().is_some() {
+        if let Some(last) = step.representations.last() {
+            if last.representation == "digest" && last.excerpt_lines.unwrap_or(0) > 0 {
+                let last_idx = step.representations.len() - 1;
+                let current = last.excerpt_lines.unwrap_or(0);
+                let mut low = 0usize;
+                let mut high = current;
+                while low < high {
+                    let mid = low + (high - low).div_ceil(2);
+                    let mut trial = step.clone();
+                    trial.representations[last_idx].excerpt_lines = Some(mid);
+                    if estimate_plan_step_with_bodies(graph, bodies, &trial, tokenizer) <= budget {
+                        low = mid;
+                    } else {
+                        high = mid - 1;
+                    }
+                }
+                step.representations[last_idx].excerpt_lines = Some(low);
                 changed = true;
             }
-            if group.ids.is_empty() {
-                step.import_groups.pop();
-                changed = true;
+        }
+        if !changed && step.hub_node_ids.pop().is_some() {
+            step.node_ids.pop();
+            step.representations.pop();
+            changed = true;
+        } else if !changed
+            && (step.top_edges.pop().is_some() || step.key_string_ids.pop().is_some())
+        {
+            changed = true;
+        } else if !changed {
+            if let Some(group) = step.import_groups.last_mut() {
+                if group.ids.pop().is_some() {
+                    changed = true;
+                }
+                if group.ids.is_empty() {
+                    step.import_groups.pop();
+                    changed = true;
+                }
             }
         }
         if !changed {
             break;
         }
-        estimate = estimate_plan_step(graph, &step, tokenizer);
+        estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
     }
     step
 }
 
 fn trim_fixed_sections(
     graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
     step: &mut PlanStep,
     tokenizer: &dyn Tokenizer,
     limit: usize,
 ) {
-    while estimate_plan_step(graph, step, tokenizer) > limit {
+    while estimate_plan_step_with_bodies(graph, bodies, step, tokenizer) > limit {
         if step.top_edges.pop().is_some() {
             continue;
         }
@@ -660,34 +983,47 @@ fn trim_fixed_sections(
     }
 }
 
-fn edge_line(edge: &PlanEdge) -> String {
-    format!("- `{}` -> `{}` ({})", edge.from_id, edge.to_id, edge.kind)
-}
-
-fn edge_stub_line(edge: &PlanEdge) -> String {
-    format!(
-        "- STUB `{}` -> `{}` ({}) — target outside budget",
-        edge.from_id, edge.to_id, edge.kind
-    )
-}
-
 pub fn estimate_plan_step(graph: &Graph, step: &PlanStep, tokenizer: &dyn Tokenizer) -> usize {
+    estimate_plan_step_with_bodies(graph, &BTreeMap::new(), step, tokenizer)
+}
+
+fn estimate_plan_step_with_bodies(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    step: &PlanStep,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
         .map(|node| (node.id.as_str(), node))
         .collect();
+    let representations: BTreeMap<&str, &PlanRepresentation> = step
+        .representations
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry))
+        .collect();
     let mut cost = BASE_PROMPT_OVERHEAD_TOKENS;
     for id in &step.node_ids {
         if let Some(node) = nodes_by_id.get(id.as_str()) {
-            cost += node.token_count + NODE_RENDER_OVERHEAD_TOKENS;
+            match representations.get(id.as_str()) {
+                Some(representation) if representation.representation != "full" => {
+                    cost +=
+                        representation_node_cost(graph, node, bodies, representation, tokenizer);
+                }
+                _ => {
+                    cost += node.token_count + NODE_RENDER_OVERHEAD_TOKENS;
+                }
+            }
         }
     }
     for id in &step.entrypoint_ids {
         if let Some(node) = nodes_by_id.get(id.as_str()) {
             cost += tokenizer.count_tokens(&format!(
                 "- `{}` {} [status: {}]",
-                node.id, node.name, node.status
+                node.id,
+                quote_untrusted_inline(&node.name),
+                node.status
             ));
         }
     }
@@ -695,7 +1031,9 @@ pub fn estimate_plan_step(graph: &Graph, step: &PlanStep, tokenizer: &dyn Tokeni
         if let Some(node) = nodes_by_id.get(id.as_str()) {
             cost += tokenizer.count_tokens(&format!(
                 "- `{}` {} [status: {}]",
-                node.id, node.name, node.status
+                node.id,
+                quote_untrusted_inline(&node.name),
+                node.status
             ));
         }
     }
@@ -703,23 +1041,28 @@ pub fn estimate_plan_step(graph: &Graph, step: &PlanStep, tokenizer: &dyn Tokeni
         cost += tokenizer.count_tokens(&format!("### {}", group.category));
         for id in &group.ids {
             if let Some(node) = nodes_by_id.get(id.as_str()) {
-                cost += tokenizer.count_tokens(&format!("- `{}` {}", node.id, node.name));
+                cost += tokenizer.count_tokens(&format!(
+                    "- `{}` {}",
+                    node.id,
+                    quote_untrusted_inline(&node.name)
+                ));
             }
         }
     }
     for id in &step.key_string_ids {
         if let Some(node) = nodes_by_id.get(id.as_str()) {
-            cost += tokenizer.count_tokens(&format!("- `{}` {}", node.id, node.name));
+            let value = render_untrusted_value("string", &node.id, &node.name);
+            cost += tokenizer.count_tokens(&format!("- `{}` {}", node.id, value));
         }
     }
-    for edge in &step.edges {
-        cost += tokenizer.count_tokens(&edge_line(edge));
+    for line in render_edge_lines(graph, &step.edges, false) {
+        cost += tokenizer.count_tokens(&line);
     }
-    for edge in &step.edge_stubs {
-        cost += tokenizer.count_tokens(&edge_stub_line(edge));
+    for line in render_edge_lines(graph, &step.edge_stubs, true) {
+        cost += tokenizer.count_tokens(&line);
     }
-    for edge in &step.top_edges {
-        cost += tokenizer.count_tokens(&edge_line(edge));
+    for line in render_edge_lines(graph, &step.top_edges, false) {
+        cost += tokenizer.count_tokens(&line);
     }
     cost
 }

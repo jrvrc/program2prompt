@@ -5,7 +5,7 @@ use handlebars::Handlebars;
 use serde::Serialize;
 
 use crate::db::BodyRecord;
-use crate::graph::{Graph, GraphNode};
+use crate::graph::{is_call_like_kind, Graph, GraphNode};
 use crate::plan::{Plan, PlanEdge, PlanStep};
 use crate::tokenizer::Tokenizer;
 use crate::util::sha256_hex;
@@ -135,6 +135,7 @@ struct BodyCtx {
     id: String,
     name_inline: String,
     status: String,
+    representation: String,
     scc_id: String,
     relevance: i64,
     token_count: usize,
@@ -178,7 +179,7 @@ struct PromptCtx {
     bodies: Vec<BodyCtx>,
 }
 
-fn split_zword_headers(body: &str) -> (Vec<String>, String) {
+pub(crate) fn split_zword_headers(body: &str) -> (Vec<String>, String) {
     let mut headers = Vec::new();
     let mut rest = String::with_capacity(body.len());
     let mut leading = true;
@@ -227,7 +228,7 @@ impl RenderedEdge {
 /// untouched in SQLite, `graph.json`, and `plan.json`. A call to a `thunk`
 /// node that immediately calls an import is shown as a direct call to that
 /// import with the thunk recorded as `via`.
-fn render_edge_lines(graph: &Graph, edges: &[PlanEdge], stub: bool) -> Vec<String> {
+pub(crate) fn render_edge_lines(graph: &Graph, edges: &[PlanEdge], stub: bool) -> Vec<String> {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
@@ -304,6 +305,154 @@ fn render_edge_lines(graph: &Graph, edges: &[PlanEdge], stub: bool) -> Vec<Strin
     rendered.into_iter().map(|edge| edge.format(stub)).collect()
 }
 
+fn thunk_import_targets(graph: &Graph) -> BTreeMap<String, BTreeSet<String>> {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut targets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for edge in &graph.edges {
+        if edge.kind != "call" {
+            continue;
+        }
+        let Some(from) = nodes_by_id.get(edge.from_id.as_str()) else {
+            continue;
+        };
+        let Some(to) = nodes_by_id.get(edge.to_id.as_str()) else {
+            continue;
+        };
+        if from.kind == "function" && from.noise == "thunk" && to.kind == "import" {
+            targets
+                .entry(edge.from_id.clone())
+                .or_default()
+                .insert(edge.to_id.clone());
+        }
+    }
+    targets
+}
+
+/// Return the decompiled body line count after stripping zword header lines.
+pub fn decompiled_body_line_count(body_text: &str) -> usize {
+    let (_, body) = split_zword_headers(body_text);
+    body.split_inclusive('\n').count()
+}
+
+fn digest_callee_lines(graph: &Graph, node: &GraphNode) -> Vec<String> {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let thunk_targets = thunk_import_targets(graph);
+    let mut lines = BTreeSet::new();
+    for edge in &graph.edges {
+        if edge.from_id != node.id || !is_call_like_kind(&edge.kind) {
+            continue;
+        }
+        let Some(target) = nodes_by_id.get(edge.to_id.as_str()) else {
+            continue;
+        };
+        if edge.kind == "call" {
+            if let Some(targets) = thunk_targets.get(&edge.to_id) {
+                if !targets.is_empty() {
+                    for import_id in targets {
+                        if let Some(import) = nodes_by_id.get(import_id.as_str()) {
+                            lines.insert(format!(
+                                "  - `{}` {} ({} via `{}`)",
+                                import.id,
+                                quote_untrusted_inline(&import.name),
+                                edge.kind,
+                                edge.to_id
+                            ));
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        if target.kind == "function" || target.kind == "import" {
+            lines.insert(format!(
+                "  - `{}` {} ({})",
+                target.id,
+                quote_untrusted_inline(&target.name),
+                edge.kind
+            ));
+        }
+    }
+    lines.into_iter().collect()
+}
+
+fn digest_string_lines(graph: &Graph, node: &GraphNode) -> Vec<String> {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut lines = BTreeSet::new();
+    for edge in &graph.edges {
+        if edge.from_id != node.id {
+            continue;
+        }
+        let Some(target) = nodes_by_id.get(edge.to_id.as_str()) else {
+            continue;
+        };
+        if target.kind == "string" {
+            lines.insert(format!(
+                "  - `{}` {}",
+                target.id,
+                quote_untrusted_inline(&target.name)
+            ));
+        }
+    }
+    lines.into_iter().collect()
+}
+
+pub(crate) fn render_stub_body() -> &'static str {
+    "- representation: stub\n- body omitted: remaining budget too small for digest\n"
+}
+
+pub(crate) fn build_digest_body(
+    graph: &Graph,
+    node: &GraphNode,
+    body_text: &str,
+    max_lines: usize,
+) -> String {
+    let mut out = String::new();
+    out.push_str("- representation: digest\n");
+    out.push_str("- callees/imports:\n");
+    let callees = digest_callee_lines(graph, node);
+    if callees.is_empty() {
+        out.push_str("  - (none)\n");
+    } else {
+        for line in callees {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.push_str("- referenced strings:\n");
+    let strings = digest_string_lines(graph, node);
+    if strings.is_empty() {
+        out.push_str("  - (none)\n");
+    } else {
+        for line in strings {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    let lines: Vec<&str> = body_text.split_inclusive('\n').collect();
+    let total_lines = lines.len();
+    let kept_lines = max_lines.min(total_lines);
+    let excerpt: String = lines.iter().take(kept_lines).copied().collect();
+    out.push_str(&render_untrusted_value("body", &node.id, &excerpt));
+    out.push('\n');
+    out.push_str(&format!(
+        "[excerpt: truncated {} lines]\n",
+        total_lines - kept_lines
+    ));
+    out
+}
+
 fn node_ref(node: &GraphNode) -> NodeRefCtx {
     NodeRefCtx {
         id: node.id.clone(),
@@ -371,6 +520,16 @@ fn build_step_context(
     let top_edges = render_edge_lines(graph, &step.top_edges, false);
     let edge_stubs = render_edge_lines(graph, &step.edge_stubs, true);
 
+    let representations: BTreeMap<&str, &str> = step
+        .representations
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.representation.as_str()))
+        .collect();
+    let digest_lines: BTreeMap<&str, Option<usize>> = step
+        .representations
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.excerpt_lines))
+        .collect();
     let mut deduped_headers = Vec::new();
     let mut seen_headers: BTreeSet<String> = BTreeSet::new();
     let mut body_contexts = Vec::new();
@@ -401,16 +560,33 @@ fn build_step_context(
                     .collect()
             })
             .unwrap_or_default();
+        let representation = representations
+            .get(node.id.as_str())
+            .copied()
+            .unwrap_or("full");
+        let rendered_body = match representation {
+            "digest" => {
+                let max_lines = digest_lines
+                    .get(node.id.as_str())
+                    .copied()
+                    .flatten()
+                    .unwrap_or(0);
+                build_digest_body(graph, node, &body_text, max_lines)
+            }
+            "stub" => render_stub_body().to_string(),
+            _ => render_untrusted_value("body", &node.id, &body_text),
+        };
         body_contexts.push(BodyCtx {
             id: node.id.clone(),
             name_inline: quote_untrusted_inline(&node.name),
             status: body_status,
+            representation: representation.to_string(),
             scc_id: node.scc_id.clone().unwrap_or_else(|| "-".to_string()),
             relevance: node.relevance,
             token_count: node.token_count,
             topo_order: node.topo_order,
             assumes,
-            body: render_untrusted_value("body", &node.id, &body_text),
+            body: rendered_body,
         });
     }
 
@@ -425,7 +601,7 @@ fn build_step_context(
         prompt_template_sha256: plan.tool.prompt_template_sha256.clone(),
         mode: plan.mode.clone(),
         budget: plan.budget,
-        estimated_tokens: plan.estimated_tokens,
+        estimated_tokens: step.estimated_tokens,
         step_id: step.step_id.clone(),
         title: step.title.clone(),
         has_deduped_headers: !deduped_headers.is_empty(),
@@ -449,27 +625,50 @@ fn build_step_context(
     })
 }
 
+pub struct PromptRenderer {
+    handlebars: Handlebars<'static>,
+}
+
+impl PromptRenderer {
+    pub fn new() -> Result<Self> {
+        let mut handlebars = Handlebars::new();
+        handlebars.register_escape_fn(handlebars::no_escape);
+        handlebars
+            .register_template_string("prompt", PROMPT_TEMPLATE)
+            .context("failed to compile prompt template")?;
+        Ok(Self { handlebars })
+    }
+
+    pub fn render_step(
+        &self,
+        graph: &Graph,
+        plan: &Plan,
+        step: &PlanStep,
+        bodies: &BTreeMap<String, BodyRecord>,
+    ) -> Result<String> {
+        let context = build_step_context(graph, plan, step, bodies)?;
+        let mut markdown = self
+            .handlebars
+            .render("prompt", &context)
+            .context("failed to render prompt template")?;
+        if !markdown.ends_with('\n') {
+            markdown.push('\n');
+        }
+        Ok(markdown)
+    }
+}
+
 pub fn render_plan(
     graph: &Graph,
     plan: &Plan,
     bodies: &BTreeMap<String, BodyRecord>,
     tokenizer: &dyn Tokenizer,
 ) -> Result<Vec<RenderedPrompt>> {
-    let mut handlebars = Handlebars::new();
-    handlebars.register_escape_fn(handlebars::no_escape);
-    handlebars
-        .register_template_string("prompt", PROMPT_TEMPLATE)
-        .context("failed to compile prompt template")?;
+    let renderer = PromptRenderer::new()?;
 
     let mut prompts = Vec::with_capacity(plan.steps.len());
     for step in &plan.steps {
-        let context = build_step_context(graph, plan, step, bodies)?;
-        let mut markdown = handlebars
-            .render("prompt", &context)
-            .context("failed to render prompt template")?;
-        if !markdown.ends_with('\n') {
-            markdown.push('\n');
-        }
+        let markdown = renderer.render_step(graph, plan, step, bodies)?;
         let token_count = tokenizer.count_tokens(&markdown);
         let sha256 = sha256_hex(markdown.as_bytes());
         prompts.push(RenderedPrompt {

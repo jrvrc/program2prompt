@@ -145,8 +145,8 @@ fn run_build(
     let tokenizer = DeterministicTokenizer;
     let graph = graph::analyze_db(&conn, &tokenizer)?;
     db::persist_analysis(&mut conn, &graph)?;
-    let plan = plan::build_plan(&graph, budget, seeds, &tokenizer)?;
     let bodies = db::load_bodies(&conn)?;
+    let plan = plan::build_plan(&graph, &bodies, budget, seeds, &tokenizer)?;
     let prompts = render::render_plan(&graph, &plan, &bodies, &tokenizer)?;
 
     fs::create_dir_all(out_dir)
