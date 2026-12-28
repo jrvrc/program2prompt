@@ -673,6 +673,15 @@ cargo build --offline
 - CI runs `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test`
   on pushes and pull requests.
 
+## Contributing
+
+Contributions and proposals are welcome via
+[GitHub issues](https://github.com/jrvrc/program2prompt/issues). Useful
+reports include the target binary format/architecture, pinned `zword`
+version, a minimal reproducible sample or sanitized fixture, and any
+determinism, token-budget, or security considerations. See
+[`ROADMAP.md`](ROADMAP.md) for planned milestones.
+
 ## License
 
 Apache-2.0 — see [`LICENSE`](LICENSE).
