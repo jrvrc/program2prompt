@@ -18,6 +18,23 @@ against SQLite. Every stage up to and including prompt files and packed
 map-reduce prompts is byte-for-byte reproducible; only the external LLM
 inference step is non-deterministic.
 
+## Status (v0.4.0)
+
+- **Current release:** `v0.4.0`.
+- **Prompt template:** version `5`, SHA-256
+  `9009f419d61b0e426ec2848cf0864fa3b1c8d30e044d777be888ae5cfee577fb`.
+- **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
+  and rejects other versions. No static-library signature DB is applied yet
+  (`sig_db_sha256` is empty).
+- **Verified binary path:** real-binary extraction, planning, and rendering
+  have been verified against x86-64 Linux ELF binaries (including
+  `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures). Other
+  formats and architectures are not yet covered by repository fixtures or
+  tests; validating them is planned for `v0.5.0` in
+  [`ROADMAP.md`](ROADMAP.md).
+- **Offline boundary:** all implemented commands are local; the pipeline does
+  not make network calls or invoke an LLM API.
+
 ```text
 Binary
   │
@@ -67,6 +84,10 @@ Binary
   See [`docs/zword-cli.md`](docs/zword-cli.md) for the verified command surface.
 - For offline/CI use, recorded normalized fixtures can be supplied with
   `--fixture` instead of `zword`.
+- The real-binary path is currently verified on x86-64 Linux ELF binaries.
+  Other formats/architectures depend on pinned `zword 0.2.6` support and are
+  not yet validated by repository fixtures or tests (see
+  [`ROADMAP.md`](ROADMAP.md), `v0.5.0`).
 
 ### Building from source
 
@@ -209,7 +230,7 @@ budget is meaningfully packed without changing SQLite bodies or `graph.json`.
 If even a digest cannot fit, a compact `stub` may be emitted where the mode
 allows it.
 
-### Workflow 2b: Sensitive-API Focus & Explicit Pruning Accounting
+### Workflow 2b: Pruning Accounting & Sink-Oriented Slicing
 
 Use repeatable `--focus-category <cat>` (one of `filesystem`, `io`, `process`,
 `network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`,
@@ -217,8 +238,11 @@ Use repeatable `--focus-category <cat>` (one of `filesystem`, `io`, `process`,
 mode. The planner computes deterministic shortest-path reachability from
 entrypoints/app callers to matching sink imports/nodes over the
 call/thunk/`entry_callback` graph and allocates full/digest bodies along those
-paths ahead of unrelated hubs; matching sink edges are preserved where the
-budget permits:
+paths ahead of unrelated hubs. Matching sink edges are preserved subject to
+the token budget (for example, the `/usr/bin/grep` focused skeleton below
+keeps `3` of `61` matching sink xrefs at `--budget 8000` because the large
+`main` digest still consumes most of the budget; reserving sink-edge budget is
+planned for `v0.5.0`).
 
 ```bash
 program2prompt build /usr/bin/grep \
@@ -229,8 +253,23 @@ program2prompt build /usr/bin/grep \
   --out ./focused_out
 ```
 
+Sink-oriented slicing can start from a sink/import and walk callers backward.
+On `/usr/bin/grep`, this resolves `imp:getopt_long` to `fn:0x5120` and keeps
+the seeded thunk/direct call edge `fn:0x5120 -> imp:getopt_long (call via
+fn:0x4a50)`:
+
+```bash
+program2prompt build /usr/bin/grep \
+  --mode slice \
+  --seed imp:getopt_long \
+  --direction backward \
+  --budget 8000 \
+  --out ./getopt_callers
+```
+
 Every `plan.json` includes explicit `pruning` accounting so omissions are never
-silent:
+silent. Real `/usr/bin/grep` focused-skeleton accounting (`--mode skeleton
+--budget 8000 --focus-category process --focus-category filesystem`):
 
 ```json
 "pruning": {
@@ -253,14 +292,22 @@ silent:
 }
 ```
 
-The accounting invariants are exact:
+The accounting invariants are exact (`sink_xrefs` corresponds to the
+`matching_sink_xrefs_*` fields):
 
 - `full + digest + stub + omitted == total_app_functions`
+  (`0 + 1 + 0 + 292 == 293`)
 - `edges_included + edges_stubbed + edges_omitted == total_edges`
+  (`67 + 0 + 1125 == 1192`)
 - `matching_sink_xrefs_included + matching_sink_xrefs_omitted == matching_sink_xrefs_total`
+  (`3 + 58 == 61`)
 
 The rendered prompt header includes a concise one-line `- pruning:` summary
-with the same counts and focus totals.
+with the same counts and focus totals. For the `/usr/bin/grep` backward
+`imp:getopt_long` slice above, `plan.json` records `resolved_seeds:
+["fn:0x5120"]`, `estimated_tokens: 7988 / 8000`, and
+`full=0 digest=1 stub=0 omitted=292 total_app_functions=293`,
+`edges_included=78 edges_stubbed=30 edges_omitted=1084 total_edges=1192`.
 
 ### Workflow 3: Whole-Binary Decomposition (`map-reduce`)
 
@@ -413,6 +460,31 @@ program2prompt diff \
 
 # Compare graphs (added/removed nodes and edges, status/category/classification changes)
 program2prompt diff ./left/graph.json ./right/graph.json --format json
+
+# Compare unfocused vs --focus-category skeleton plans
+program2prompt diff \
+  ./unfocused_out/plan.json \
+  ./focused_out/plan.json \
+  --format text
+```
+
+A real `/usr/bin/grep` budget diff (`4000` vs `8000`) with `--format text`
+exits `1` with `--exit-code` and begins:
+
+```text
+plan diff: changed
+metadata_changes (2):
+  ~ budget: 4000 -> 8000
+  ~ pruning: {...} -> {...}
+estimated_tokens_delta: 3981
+removed_representations (2):
+  - `fn:0x13ed0`: stub
+  - `fn:0x1e300`: stub
+changed_representations (1):
+  ~ `fn:0x5120`: stub -> digest
+added_edges (31):
+  + `fn:0x10750` -> `fn:0x10730` (call)
+  ...
 ```
 
 Graph diffs report sorted added/removed nodes and edges, status changes
@@ -451,7 +523,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
 | `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
-| `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs, CRT entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
+| `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs (`fn:0x...`), `crt` entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
 | `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
 | `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values are the `IMPORT_CATEGORIES`. |
 | `--sink <id>` | `build` | Repeatable; existing node ID | Prioritize functions on shortest paths to explicitly matching sink nodes during `slice`/`skeleton` body allocation. Unknown IDs fail. |
@@ -570,6 +642,12 @@ canonical summary JSON is escaped and wrapped in
 tags such as `</untrusted_text>` or `</leaf_summary>` inside summary strings
 cannot break the slot or fence structure. Deterministic output means security
 tests cover exact rendered bytes.
+
+## Roadmap
+
+Planned work from `v0.5.0` through `v1.0.0` is tracked in
+[`ROADMAP.md`](ROADMAP.md). Roadmap items are planned and subject to change;
+only the features documented in this README are implemented in `v0.4.0`.
 
 ## Development & Verification
 

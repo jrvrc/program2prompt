@@ -1,0 +1,130 @@
+# program2prompt Roadmap
+
+This roadmap covers planned work from `v0.5.0` through `v1.0.0`.
+
+> **Status of future versions:** every milestone below `v0.4.0` is **planned**
+> and subject to change based on real-binary testing, upstream `zword`
+> capabilities, and compatibility constraints. Only features documented in
+> [`README.md`](README.md) are implemented today.
+
+## Shipped (v0.1.0 – v0.4.0)
+
+- **`v0.1.0`** — Deterministic `zword 0.2.6` extraction → canonical graph →
+  budgeted plan → rendered prompt pipeline with fixture-backed CI tests.
+- **`v0.2.0`** — Parallel `callees` extraction, deterministic `entry_callback`
+  recovery for stripped binaries, import categorization, thunk collapsing in
+  prompts, and prompt template v3.
+- **`v0.3.0`** — `entry` seed resolution, digest fallback for oversized bodies,
+  offline `map-reduce` prompt DAG mode, embedded exact BPE tokenizers
+  (`cl100k`/`o200k`), and `check-citations`.
+- **`v0.4.0`** — Sink/string/global seeds, directional `slice` expansion,
+  focus-category/sink prioritization with exact pruning accounting, canonical
+  graph/plan `diff`, offline `pack-reduce`, and prompt template v5.
+
+Current verified baseline: pinned `zword 0.2.6`, prompt template `5`,
+x86-64 Linux ELF real-binary testing (including `/usr/bin/grep`), and
+byte-identical artifacts across repeated runs.
+
+## v0.5.0 — Pruning & Diff Polish + Multi-Format Validation (**planned**)
+
+- **Reserve budget for focused sink xrefs first.** Allocate budget for matching
+  `--focus-category` / `--sink` edges *before* expanding large digest bodies.
+  This addresses the real `/usr/bin/grep` finding where `main`'s digest
+  crowded out `58/61` matching sink xrefs at `--budget 8000` (`3/61`
+  included), while keeping pruning accounting exact and deterministic.
+- **Make `diff --format text` report digest changes in detail.** Enrich
+  changed-digest entries such as `~ fn:0x5120: digest -> digest` with what
+  changed (for example excerpt line count, token delta, or a deterministic
+  digest hash) instead of reporting only `digest -> digest`.
+- **Add separate reduce-budget handling.** Introduce planned `--reduce-budget`
+  support for `map-reduce` planning and `pack-reduce`, addressing the real
+  21-leaf `/usr/bin/grep` case where packed summaries were `11,532 / 8,000`
+  tokens, with deterministic accounting and explicit strict-mode failure.
+- **Validate additional binary formats and architectures.** Add sanitized
+  fixtures and tests for formats supported by pinned `zword` beyond verified
+  x86-64 Linux ELF — planned coverage includes ARM64 ELF, Windows PE, and
+  Mach-O — documenting only what actually passes.
+- **Integrate static-library signatures when available.** Wire the planned
+  `--sig-db` / `libsig` signature-database path into extraction and graph
+  classification once signature sets are available in `zword`, recording the
+  signature DB hash in metadata and tagging `library` nodes deterministically.
+
+## v0.6.0 — Deeper Program Analysis & Pluggable Backends (**planned**)
+
+- **Inferred indirect-flow edges.** Add deterministic heuristics for indirect
+  calls, callbacks, vtables, and global data references. These edges must be
+  explicitly marked as inferred and never conflated with direct `call`
+  instructions in schemas, prompts, or diffs.
+- **Clean extractor backend seam.** Formalize a backend abstraction alongside
+  `ZwordCliExtractor` so alternative extractors/decompilers can emit the
+  normalized model with declared capabilities and provenance.
+- **Optional Joern CPG backend adapter.** Explore a deterministic adapter that
+  feeds `zword decompile --emit-c` output into Joern AST/CFG/PDG analysis for
+  richer slicing, while keeping pure `zword` as the zero-JVM default backend.
+
+## v0.7.0 — Output Formats, Custom Templates & CI/CD Integration (**planned**)
+
+- **Alternative prompt formats and templates.** Support deterministic
+  structured JSON/XML prompt artifacts alongside Markdown and a planned
+  `--template <path>` override whose SHA-256 is still pinned in `plan.json`
+  and every rendered prompt header.
+- **CI-friendly machine exports.** Add structured exports (for example SARIF
+  or JSONL) for `diff` and `check-citations` so binary patch reviews and
+  citation checks can run as automated CI gates.
+- **Optional `code2prompt`-compatible staging export.** Add an export layout
+  compatible with `code2prompt`-style workflows without changing the core
+  deterministic pipeline.
+
+## v0.8.0 — Large-Binary Performance (10,000+ Functions) (**planned**)
+
+- **Reproducible benchmark suite.** Track wall time, SQLite size, memory use,
+  and planning speed on 1k–10k+ function binaries with checked-in fixture
+  generation and recorded baselines.
+- **Fast replanning from an existing database.** Support planned `--db` reuse
+  so `--budget`, `--seed`, `--direction`, `--mode`, and `--tokenizer` runs can
+  replan from an existing extraction without re-running `zword`.
+- **Adopt bulk upstream call-graph APIs when available.** Replace per-function
+  `callees` subprocess overhead with bulk `zword` call-graph/xref APIs if
+  added upstream, preserving deterministic ordering and byte-identical output.
+- **Multi-level hierarchical reduce DAGs.** Allow leaf summaries that
+  themselves exceed a single reduce context window to be reduced in
+  deterministic hierarchical stages.
+
+## v0.9.0 — Schema Freeze, Fuzzing & Release Candidate (**planned**)
+
+- **Schema freeze and formal schemas.** Publish explicit `schema_version`
+  contracts and formal JSON Schemas under `schemas/` for `graph.json`,
+  `plan.json`, `diff`, `pack-reduce`, and `check-citations` outputs, validated
+  in tests.
+- **Offline evaluation harness.** Compare modes, budgets, and tokenizers and
+  measure citation precision across real binaries using deterministic offline
+  fixtures and recorded model outputs.
+- **Security review and fuzz targets.** Add `cargo-fuzz` targets and an
+  explicit security review for pseudocode/assumption parsers,
+  untrusted-text escaping/fencing, `pack-reduce`, and `check-citations`.
+- **Cross-platform release CI.** Build and test Linux, macOS, and Windows
+  release artifacts with reproducible build checks.
+
+## v1.0.0 — Stable Release (**planned**)
+
+- **Compatibility guarantees.** Adopt semantic versioning with documented
+  compatibility guarantees for CLI flags and serialized schemas.
+- **Distribution and ecosystem.** Publish prebuilt release binaries, shell
+  completions, optional `crates.io` publishing, and real-world case studies
+  covering triage, patch diffing, backward sink tracing, and `map-reduce`.
+
+## Explicit Non-Goals
+
+- Replacing interactive reverse-engineering GUIs or debuggers.
+- Becoming a non-deterministic MCP/agent exploration framework.
+- Bundling mandatory cloud LLM SDKs or runtime network dependencies into the
+  core compiler.
+
+## How to Contribute / Propose Items
+
+Open an issue at
+[`https://github.com/jrvrc/program2prompt/issues`](https://github.com/jrvrc/program2prompt/issues)
+to propose roadmap items or report real-binary compatibility gaps. Useful
+issue reports include the target format/architecture, the pinned `zword`
+version, a minimal reproducible sample or sanitized fixture, and any
+determinism, token-budget, or security considerations.
