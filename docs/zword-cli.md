@@ -114,6 +114,13 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   assumptions on one line (escaping quotes, backslashes, newlines, control
   characters, and delimiter markup), and reserves escaped
   `<untrusted_text kind="body|string" ...>` fences for multiline payloads.
+- **CRT startup callback**: zword 0.2.6 decompiles glibc `_start` as
+  `__libc_start_main(main /* 0x... */, ...)` on symbol-rich binaries and
+  `__libc_start_main(sub_<hex> /* inferred function start */, ...)` on stripped
+  binaries. When an entrypoint passes a resolved function reference as the
+  first argument, the adapter emits a distinct `entry_callback` edge instead of
+  mislabeling it as a direct `call` instruction. Call-graph traversal and
+  planning treat `entry_callback` as call-like while keeping the kind visible.
 - **Thunk classification**: real zword 0.2.6 import/PLT thunks carry
   `/* tail call: thunk; ... */` in their pseudocode (and are usually named
   `@plt`). Unnamed `.plt` lazy-resolver code emits only `/* tail call */` and
@@ -187,5 +194,6 @@ extraction stage:
 ```
 
 Edges use canonical IDs. Kinds currently normalized by the pipeline are
-`call`, `string`, `import`, `global`, and `xref` (all are preserved as
-canonical typed edges; `call` edges feed SCC condensation).
+`call`, `entry_callback`, `string`, `import`, `global`, and `xref` (all are
+preserved as canonical typed edges; `call` and `entry_callback` edges feed
+call-graph analysis and SCC condensation).

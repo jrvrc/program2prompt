@@ -1,0 +1,6 @@
+{
+  "provenance": "sanitized zword 0.2.6 sweep-export pseudocode for stripped /usr/bin/grep _start",
+  "source_address": "0x7410",
+  "target_address": "0x5120",
+  "pseudocode": "uint64_t sub_7410(uint64_t rdi, uint64_t rsi, void (*)(void) rdx) {\n    uint64_t v1 = ((rsp + 8) & 0xfffffffffffffff0) - 8;\n    uint64_t v2 = *(uint64_t*)rsp;\n    *(uint64_t*)v1 = rax;\n    *(uint64_t*)(((rsp + 8) & 0xfffffffffffffff0) - 0x10) = v1;\n    __libc_start_main(sub_5120 /* inferred function start */, v2, rsp + 8, 0, 0, rdx /* , more arguments unknown */);\n    __x86_system_halt();\n    return (uint64_t)&g_2f0e8;\n}\n"
+}

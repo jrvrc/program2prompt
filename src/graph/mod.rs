@@ -99,6 +99,12 @@ pub struct Graph {
     pub stats: GraphStats,
 }
 
+/// Edge kinds that participate in call-graph analysis. `entry_callback` is an
+/// inferred glibc startup callback and stays distinct from direct `call` edges.
+pub fn is_call_like_kind(kind: &str) -> bool {
+    matches!(kind, "call" | "entry_callback")
+}
+
 pub fn classify_noise(node: &NodeRow, body: Option<&BodyRecord>) -> String {
     if node.kind != "function" {
         return "data".to_string();
@@ -316,7 +322,7 @@ pub fn analyze(
         } else if target_kind == "import" {
             nodes[from_idx].import_refs = nodes[from_idx].import_refs.saturating_add(1);
         }
-        if edge.kind == "call"
+        if is_call_like_kind(&edge.kind)
             && nodes[from_idx].kind == "function"
             && nodes[to_idx].kind == "function"
         {
@@ -504,7 +510,7 @@ fn compute_sccs(
 
     let self_loops: BTreeSet<(String, String)> = edges
         .iter()
-        .filter(|e| e.kind == "call" && e.from_id == e.to_id)
+        .filter(|e| is_call_like_kind(&e.kind) && e.from_id == e.to_id)
         .map(|e| (e.from_id.clone(), e.to_id.clone()))
         .collect();
 
@@ -530,7 +536,7 @@ fn compute_sccs(
 
     let mut condensation_set: BTreeSet<(usize, usize)> = BTreeSet::new();
     for edge in edges {
-        if edge.kind != "call" {
+        if !is_call_like_kind(&edge.kind) {
             continue;
         }
         let (Some(&from_scc), Some(&to_scc)) = (

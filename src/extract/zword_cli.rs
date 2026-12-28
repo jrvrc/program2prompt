@@ -724,6 +724,10 @@ impl Extractor for ZwordCliExtractor {
             }
         }
 
+        for edge in super::infer_entry_callback_edges(functions.values()) {
+            edge_set.insert(edge);
+        }
+
         let mut globals = BTreeMap::<String, GlobalRecord>::new();
         for (address, name) in globals_by_address {
             let id = format!("glb:0x{address:x}");

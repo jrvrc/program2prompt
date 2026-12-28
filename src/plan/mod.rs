@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::graph::{BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
+use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
 use crate::tokenizer::Tokenizer;
 
 const BASE_PROMPT_OVERHEAD_TOKENS: usize = 256;
@@ -310,7 +310,7 @@ fn call_neighbors(graph: &Graph) -> BTreeMap<String, BTreeSet<String>> {
         }
     }
     for edge in &graph.edges {
-        if edge.kind != "call" {
+        if !is_call_like_kind(&edge.kind) {
             continue;
         }
         let Some(from) = nodes_by_id.get(edge.from_id.as_str()) else {
@@ -432,7 +432,7 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeSet<String>) -> PlanStep {
                 }
             }
         }
-        if edge.kind == "call" && from_selected != to_selected {
+        if is_call_like_kind(&edge.kind) && from_selected != to_selected {
             let endpoints_are_app_functions = nodes_by_id
                 .get(edge.from_id.as_str())
                 .is_some_and(|node| node.kind == "function" && node.noise == "app")
@@ -496,7 +496,7 @@ fn skeleton_top_edges(graph: &Graph) -> Vec<PlanEdge> {
         .edges
         .iter()
         .filter(|edge| {
-            edge.kind == "call"
+            is_call_like_kind(&edge.kind)
                 && nodes_by_id
                     .get(edge.from_id.as_str())
                     .is_some_and(|node| node.kind == "function" && node.noise == "app")

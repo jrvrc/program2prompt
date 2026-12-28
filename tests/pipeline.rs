@@ -439,7 +439,7 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
     assert_eq!(graph.stats.functions, 17);
     assert_eq!(graph.stats.thunk, 3);
     assert_eq!(graph.stats.data, 33);
-    assert_eq!(graph.stats.edges, 17);
+    assert_eq!(graph.stats.edges, 18);
 
     let main = graph
         .nodes
@@ -473,8 +473,10 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
             && scc.members.contains(&"fn:0x1194".to_string())
     }));
 
-    // Import thunks and import call edges are retained.
+    // Import thunks, import call edges, and the inferred CRT startup callback
+    // are retained with their distinct edge kinds.
     for (from, to, kind) in [
+        ("fn:0x1080", "fn:0x11f1", "entry_callback"),
         ("fn:0x11f1", "fn:0x1060", "call"),
         ("fn:0x1060", "imp:puts", "call"),
         ("fn:0x11f1", "str:0x2015", "string"),

@@ -210,6 +210,112 @@ pub fn split_assumes(body: &str) -> (String, Vec<String>) {
     (kept, assumes)
 }
 
+fn extract_libc_start_main_first_arg(body: &str) -> Option<String> {
+    for raw_line in body.lines() {
+        let line = raw_line.trim_start();
+        if line.starts_with("//") {
+            continue;
+        }
+        let Some(index) = line.find("__libc_start_main") else {
+            continue;
+        };
+        if line[..index]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            continue;
+        }
+        let after_name = &line[index + "__libc_start_main".len()..];
+        let after_trim = after_name.trim_start();
+        let Some(after_open) = after_trim.strip_prefix('(') else {
+            continue;
+        };
+        let end = after_open.find([',', ')']).unwrap_or(after_open.len());
+        let argument = after_open[..end].trim();
+        if !argument.is_empty() {
+            return Some(argument.to_string());
+        }
+    }
+    None
+}
+
+fn resolve_entry_callback_target(
+    argument: &str,
+    by_address: &BTreeMap<u64, String>,
+    by_name: &BTreeMap<String, Vec<String>>,
+) -> Option<String> {
+    if let Some(index) = argument.find("0x") {
+        let digits: String = argument[index + 2..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_hexdigit())
+            .collect();
+        if !digits.is_empty() {
+            if let Ok(address) = u64::from_str_radix(&digits, 16) {
+                if let Some(id) = by_address.get(&address) {
+                    return Some(id.clone());
+                }
+            }
+        }
+    }
+    let token = argument
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ')' | '/' | '('))
+        .next()
+        .unwrap_or("")
+        .trim();
+    if let Some(hex) = token.strip_prefix("sub_") {
+        return u64::from_str_radix(hex, 16)
+            .ok()
+            .and_then(|address| by_address.get(&address).cloned());
+    }
+    let ids = by_name.get(token)?;
+    if ids.len() == 1 {
+        Some(ids[0].clone())
+    } else {
+        None
+    }
+}
+
+/// Infer a distinct `entry_callback` edge when an entrypoint passes a resolved
+/// function reference as the first argument to `__libc_start_main(...)`.
+/// This is based on observed zword 0.2.6 output for glibc CRT entrypoints.
+pub(crate) fn infer_entry_callback_edges<'a>(
+    functions: impl IntoIterator<Item = &'a FunctionRecord>,
+) -> BTreeSet<EdgeRecord> {
+    let records: Vec<&FunctionRecord> = functions.into_iter().collect();
+    let mut by_address = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for record in &records {
+        if let Some(address) = record.address {
+            by_address.insert(address, record.id.clone());
+        }
+        by_name
+            .entry(record.name.clone())
+            .or_default()
+            .push(record.id.clone());
+    }
+    let mut edges = BTreeSet::new();
+    for record in &records {
+        if !record.entry {
+            continue;
+        }
+        let Some(argument) = extract_libc_start_main_first_arg(&record.body) else {
+            continue;
+        };
+        let Some(target) = resolve_entry_callback_target(&argument, &by_address, &by_name) else {
+            continue;
+        };
+        if target != record.id {
+            edges.insert(EdgeRecord {
+                from_id: record.id.clone(),
+                to_id: target,
+                kind: "entry_callback".to_string(),
+            });
+        }
+    }
+    edges
+}
+
 fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result<Extraction> {
     let fixture: FixtureFile =
         serde_json::from_str(json).context("failed to parse normalized zword JSON")?;
@@ -332,6 +438,12 @@ fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result
     strings.sort_by(|a, b| a.id.cmp(&b.id));
     globals.sort_by(|a, b| a.id.cmp(&b.id));
 
+    for edge in infer_entry_callback_edges(functions.iter()) {
+        if known_ids.contains_key(&edge.from_id) && known_ids.contains_key(&edge.to_id) {
+            edge_set.insert(edge);
+        }
+    }
+
     Ok(Extraction {
         schema_version: NORMALIZED_SCHEMA_VERSION,
         extractor: extractor_kind.to_string(),
@@ -345,4 +457,101 @@ fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result
         globals,
         edges: edge_set.into_iter().collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_callback_fixture_from_recorded_zword_output() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/zword-0.2.6/entry-libc-start-main.json"
+        ))
+        .unwrap();
+        let body = fixture["pseudocode"].as_str().unwrap().to_string();
+        let source_address = u64::from_str_radix(
+            fixture["source_address"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("0x"),
+            16,
+        )
+        .unwrap();
+        let target_address = u64::from_str_radix(
+            fixture["target_address"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("0x"),
+            16,
+        )
+        .unwrap();
+        let records = vec![
+            FunctionRecord {
+                id: format!("fn:0x{source_address:x}"),
+                name: format!("sub_{source_address:x}"),
+                address: Some(source_address),
+                entry: true,
+                export: false,
+                library: false,
+                status: "partial".to_string(),
+                body,
+                assumes: Vec::new(),
+            },
+            FunctionRecord {
+                id: format!("fn:0x{target_address:x}"),
+                name: format!("sub_{target_address:x}"),
+                address: Some(target_address),
+                entry: false,
+                export: false,
+                library: false,
+                status: "partial".to_string(),
+                body: String::new(),
+                assumes: Vec::new(),
+            },
+        ];
+        let edges = infer_entry_callback_edges(records.iter());
+        assert_eq!(edges.len(), 1);
+        let edge = edges.into_iter().next().unwrap();
+        assert_eq!(edge.from_id, format!("fn:0x{source_address:x}"));
+        assert_eq!(edge.to_id, format!("fn:0x{target_address:x}"));
+        assert_eq!(edge.kind, "entry_callback");
+    }
+
+    #[test]
+    fn entry_callback_handles_named_target_and_rejects_unknown() {
+        let entry = FunctionRecord {
+            id: "fn:0x1000".to_string(),
+            name: "_start".to_string(),
+            address: Some(0x1000),
+            entry: true,
+            export: false,
+            library: false,
+            status: "complete".to_string(),
+            body: "void _start() {\n    __libc_start_main(main /* 0x1100 */, 0, 0);\n}\n"
+                .to_string(),
+            assumes: Vec::new(),
+        };
+        let main = FunctionRecord {
+            id: "fn:0x1100".to_string(),
+            name: "main".to_string(),
+            address: Some(0x1100),
+            entry: false,
+            export: true,
+            library: false,
+            status: "complete".to_string(),
+            body: String::new(),
+            assumes: Vec::new(),
+        };
+        let edges = infer_entry_callback_edges(vec![&entry, &main].into_iter());
+        assert_eq!(edges.len(), 1);
+        let edge = edges.into_iter().next().unwrap();
+        assert_eq!(edge.to_id, "fn:0x1100");
+
+        let unknown = FunctionRecord {
+            body: "void _start() { __libc_start_main(sub_9999, 0, 0); }".to_string(),
+            ..entry
+        };
+        assert!(infer_entry_callback_edges(vec![&unknown, &main].into_iter()).is_empty());
+    }
 }
