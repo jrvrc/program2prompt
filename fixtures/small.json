@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "zword_version": "recorded-small-0.1.0",
+  "sig_db_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "functions": [
+    {
+      "id": "fn:0x401000",
+      "name": "main",
+      "address": 4198400,
+      "entry": true,
+      "export": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\n// assumes: argc >= 0\nint main(int argc, char **argv) {\n    puts(\"hello from small\");\n    return helper(argc);\n}\n"
+    },
+    {
+      "id": "fn:0x401100",
+      "name": "helper",
+      "address": 4198656,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint helper(int x) {\n    printf(\"value=%d\\n\", x);\n    return x + counter;\n}\n"
+    },
+    {
+      "id": "fn:0x401200",
+      "name": "_start",
+      "address": 4198912,
+      "entry": true,
+      "status": "partial",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nvoid _start(void) { main(0, 0); }\n"
+    },
+    {
+      "id": "fn:0x401300",
+      "name": "memcpy",
+      "address": 4199168,
+      "library": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nvoid *memcpy(void *dst, const void *src, unsigned long n) { return dst; }\n"
+    },
+    {
+      "id": "fn:0x401400",
+      "name": "thunk_free",
+      "address": 4199424,
+      "status": "complete",
+      "body": "jmp free\n"
+    },
+    {
+      "id": "fn:0x401500",
+      "name": "stub_unresolved",
+      "address": 4199680,
+      "status": "complete",
+      "body": ""
+    }
+  ],
+  "imports": [
+    {
+      "id": "imp:puts",
+      "name": "puts",
+      "category": "libc"
+    },
+    {
+      "id": "imp:printf",
+      "name": "printf",
+      "category": "libc"
+    },
+    {
+      "id": "imp:free",
+      "name": "free",
+      "category": "libc"
+    }
+  ],
+  "strings": [
+    {
+      "id": "str:0x402000",
+      "value": "hello from small"
+    },
+    {
+      "id": "str:0x402020",
+      "value": "value=%d\n"
+    }
+  ],
+  "globals": [
+    {
+      "id": "glb:0x403000",
+      "name": "counter"
+    }
+  ],
+  "edges": [
+    {
+      "from": "fn:0x401000",
+      "to": "fn:0x401100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401000",
+      "to": "imp:puts",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401000",
+      "to": "str:0x402000",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "imp:printf",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "str:0x402020",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "glb:0x403000",
+      "kind": "global"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "fn:0x401000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401400",
+      "to": "imp:free",
+      "kind": "call"
+    }
+  ]
+}

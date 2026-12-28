@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "zword_version": "recorded-recursive-0.1.0",
+  "sig_db_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "functions": [
+    {
+      "id": "fn:0x401000",
+      "name": "main",
+      "address": 4198400,
+      "entry": true,
+      "export": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint main(void) { return rec_a(3); }\n"
+    },
+    {
+      "id": "fn:0x401100",
+      "name": "rec_a",
+      "address": 4198656,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint rec_a(int n) { return n ? rec_b(n - 1) : 0; }\n"
+    },
+    {
+      "id": "fn:0x401200",
+      "name": "rec_b",
+      "address": 4198912,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint rec_b(int n) { return n ? rec_a(n) : 1; }\n"
+    },
+    {
+      "id": "fn:0x401300",
+      "name": "rec_self",
+      "address": 4199168,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint rec_self(int n) { return n > 0 ? rec_self(n - 1) : 0; }\n"
+    },
+    {
+      "id": "fn:0x401400",
+      "name": "leaf",
+      "address": 4199424,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint leaf(void) { return 7; }\n"
+    }
+  ],
+  "imports": [],
+  "strings": [],
+  "globals": [],
+  "edges": [
+    {
+      "from": "fn:0x401000",
+      "to": "fn:0x401100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "fn:0x401200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "fn:0x401100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401300",
+      "to": "fn:0x401300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "fn:0x401400",
+      "kind": "call"
+    }
+  ]
+}

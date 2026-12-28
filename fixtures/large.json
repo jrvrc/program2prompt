@@ -1,0 +1,859 @@
+{
+  "schema_version": 1,
+  "zword_version": "recorded-large-0.1.0",
+  "sig_db_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "functions": [
+    {
+      "id": "fn:0x401000",
+      "name": "main",
+      "address": 4198400,
+      "entry": true,
+      "export": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint main(int n) {\n    int total = n + 0;\n    puts(\"large fixture entry\");\n    return worker_01(n);\n}\n",
+      "assumes": [
+        "n >= 0"
+      ]
+    },
+    {
+      "id": "fn:0x401100",
+      "name": "worker_01",
+      "address": 4198656,
+      "entry": false,
+      "export": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_01(int n) {\n    int total = n + 1;\n    /* long synthetic body for worker_01 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_01(total + 0);\n    acc += worker_02(total + 1);\n    acc += worker_03(total + 2);\n    acc += worker_04(total + 3);\n    acc += worker_05(total + 4);\n    acc += worker_06(total + 5);\n    acc += worker_07(total + 6);\n    acc += worker_08(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401200",
+      "name": "worker_02",
+      "address": 4198912,
+      "entry": false,
+      "export": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_02(int n) {\n    int total = n + 2;\n    /* long synthetic body for worker_02 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_02(total + 0);\n    acc += worker_03(total + 1);\n    acc += worker_04(total + 2);\n    acc += worker_05(total + 3);\n    acc += worker_06(total + 4);\n    acc += worker_07(total + 5);\n    acc += worker_08(total + 6);\n    acc += worker_09(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401300",
+      "name": "worker_03",
+      "address": 4199168,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_03(int n) {\n    int total = n + 3;\n    /* long synthetic body for worker_03 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_03(total + 0);\n    acc += worker_04(total + 1);\n    acc += worker_05(total + 2);\n    acc += worker_06(total + 3);\n    acc += worker_07(total + 4);\n    acc += worker_08(total + 5);\n    acc += worker_09(total + 6);\n    acc += worker_10(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401400",
+      "name": "worker_04",
+      "address": 4199424,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_04(int n) {\n    int total = n + 4;\n    /* long synthetic body for worker_04 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_04(total + 0);\n    acc += worker_05(total + 1);\n    acc += worker_06(total + 2);\n    acc += worker_07(total + 3);\n    acc += worker_08(total + 4);\n    acc += worker_09(total + 5);\n    acc += worker_10(total + 6);\n    acc += worker_11(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401500",
+      "name": "worker_05",
+      "address": 4199680,
+      "entry": false,
+      "export": false,
+      "status": "partial",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_05(int n) {\n    int total = n + 5;\n    /* long synthetic body for worker_05 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_05(total + 0);\n    acc += worker_06(total + 1);\n    acc += worker_07(total + 2);\n    acc += worker_08(total + 3);\n    acc += worker_09(total + 4);\n    acc += worker_10(total + 5);\n    acc += worker_11(total + 6);\n    acc += worker_12(total + 7);\n    return acc + total;\n}\n",
+      "assumes": [
+        "n >= 5"
+      ]
+    },
+    {
+      "id": "fn:0x401600",
+      "name": "worker_06",
+      "address": 4199936,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_06(int n) {\n    int total = n + 6;\n    /* long synthetic body for worker_06 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_06(total + 0);\n    acc += worker_07(total + 1);\n    acc += worker_08(total + 2);\n    acc += worker_09(total + 3);\n    acc += worker_10(total + 4);\n    acc += worker_11(total + 5);\n    acc += worker_12(total + 6);\n    acc += worker_13(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401700",
+      "name": "worker_07",
+      "address": 4200192,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_07(int n) {\n    int total = n + 7;\n    /* long synthetic body for worker_07 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_07(total + 0);\n    acc += worker_08(total + 1);\n    acc += worker_09(total + 2);\n    acc += worker_10(total + 3);\n    acc += worker_11(total + 4);\n    acc += worker_12(total + 5);\n    acc += worker_13(total + 6);\n    acc += worker_14(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401800",
+      "name": "worker_08",
+      "address": 4200448,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_08(int n) {\n    int total = n + 8;\n    /* long synthetic body for worker_08 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_08(total + 0);\n    acc += worker_09(total + 1);\n    acc += worker_10(total + 2);\n    acc += worker_11(total + 3);\n    acc += worker_12(total + 4);\n    acc += worker_13(total + 5);\n    acc += worker_14(total + 6);\n    acc += worker_15(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401900",
+      "name": "worker_09",
+      "address": 4200704,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_09(int n) {\n    int total = n + 9;\n    /* long synthetic body for worker_09 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_09(total + 0);\n    acc += worker_10(total + 1);\n    acc += worker_11(total + 2);\n    acc += worker_12(total + 3);\n    acc += worker_13(total + 4);\n    acc += worker_14(total + 5);\n    acc += worker_15(total + 6);\n    acc += worker_16(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401a00",
+      "name": "worker_10",
+      "address": 4200960,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_10(int n) {\n    int total = n + 10;\n    /* long synthetic body for worker_10 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_10(total + 0);\n    acc += worker_11(total + 1);\n    acc += worker_12(total + 2);\n    acc += worker_13(total + 3);\n    acc += worker_14(total + 4);\n    acc += worker_15(total + 5);\n    acc += worker_16(total + 6);\n    acc += worker_17(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401b00",
+      "name": "worker_11",
+      "address": 4201216,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_11(int n) {\n    int total = n + 11;\n    /* long synthetic body for worker_11 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_11(total + 0);\n    acc += worker_12(total + 1);\n    acc += worker_13(total + 2);\n    acc += worker_14(total + 3);\n    acc += worker_15(total + 4);\n    acc += worker_16(total + 5);\n    acc += worker_17(total + 6);\n    acc += worker_18(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401c00",
+      "name": "worker_12",
+      "address": 4201472,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_12(int n) {\n    int total = n + 12;\n    /* long synthetic body for worker_12 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_12(total + 0);\n    acc += worker_13(total + 1);\n    acc += worker_14(total + 2);\n    acc += worker_15(total + 3);\n    acc += worker_16(total + 4);\n    acc += worker_17(total + 5);\n    acc += worker_18(total + 6);\n    acc += worker_19(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401d00",
+      "name": "worker_13",
+      "address": 4201728,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_13(int n) {\n    int total = n + 13;\n    /* long synthetic body for worker_13 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_13(total + 0);\n    acc += worker_14(total + 1);\n    acc += worker_15(total + 2);\n    acc += worker_16(total + 3);\n    acc += worker_17(total + 4);\n    acc += worker_18(total + 5);\n    acc += worker_19(total + 6);\n    acc += worker_00(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401e00",
+      "name": "worker_14",
+      "address": 4201984,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_14(int n) {\n    int total = n + 14;\n    /* long synthetic body for worker_14 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_14(total + 0);\n    acc += worker_15(total + 1);\n    acc += worker_16(total + 2);\n    acc += worker_17(total + 3);\n    acc += worker_18(total + 4);\n    acc += worker_19(total + 5);\n    acc += worker_00(total + 6);\n    acc += worker_01(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x401f00",
+      "name": "worker_15",
+      "address": 4202240,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_15(int n) {\n    int total = n + 15;\n    /* long synthetic body for worker_15 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_15(total + 0);\n    acc += worker_16(total + 1);\n    acc += worker_17(total + 2);\n    acc += worker_18(total + 3);\n    acc += worker_19(total + 4);\n    acc += worker_00(total + 5);\n    acc += worker_01(total + 6);\n    acc += worker_02(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x402000",
+      "name": "worker_16",
+      "address": 4202496,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_16(int n) {\n    int total = n + 16;\n    /* long synthetic body for worker_16 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_16(total + 0);\n    acc += worker_17(total + 1);\n    acc += worker_18(total + 2);\n    acc += worker_19(total + 3);\n    acc += worker_00(total + 4);\n    acc += worker_01(total + 5);\n    acc += worker_02(total + 6);\n    acc += worker_03(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x402100",
+      "name": "worker_17",
+      "address": 4202752,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_17(int n) {\n    int total = n + 17;\n    /* long synthetic body for worker_17 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_17(total + 0);\n    acc += worker_18(total + 1);\n    acc += worker_19(total + 2);\n    acc += worker_00(total + 3);\n    acc += worker_01(total + 4);\n    acc += worker_02(total + 5);\n    acc += worker_03(total + 6);\n    acc += worker_04(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x402200",
+      "name": "worker_18",
+      "address": 4203008,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_18(int n) {\n    int total = n + 18;\n    /* long synthetic body for worker_18 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_18(total + 0);\n    acc += worker_19(total + 1);\n    acc += worker_00(total + 2);\n    acc += worker_01(total + 3);\n    acc += worker_02(total + 4);\n    acc += worker_03(total + 5);\n    acc += worker_04(total + 6);\n    acc += worker_05(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x402300",
+      "name": "worker_19",
+      "address": 4203264,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint worker_19(int n) {\n    int total = n + 19;\n    /* long synthetic body for worker_19 to consume tokens deterministically */\n    int acc = 0;\n    acc += worker_19(total + 0);\n    acc += worker_00(total + 1);\n    acc += worker_01(total + 2);\n    acc += worker_02(total + 3);\n    acc += worker_03(total + 4);\n    acc += worker_04(total + 5);\n    acc += worker_05(total + 6);\n    acc += worker_06(total + 7);\n    return acc + total;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x404000",
+      "name": "_start",
+      "address": 4210688,
+      "entry": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nvoid _start(void) { main(0); }\n"
+    },
+    {
+      "id": "fn:0x404100",
+      "name": "lib_helper",
+      "address": 4210944,
+      "library": true,
+      "status": "complete",
+      "body": "// zword: zword 0.1.0 | arch=x86_64 | emit=c\nint lib_helper(void) { return 1; }\n"
+    },
+    {
+      "id": "fn:0x404200",
+      "name": "thunk_malloc",
+      "address": 4211200,
+      "status": "complete",
+      "body": "jmp malloc\n"
+    }
+  ],
+  "imports": [
+    {
+      "id": "imp:puts",
+      "name": "puts",
+      "category": "libc"
+    },
+    {
+      "id": "imp:malloc",
+      "name": "malloc",
+      "category": "libc"
+    },
+    {
+      "id": "imp:free",
+      "name": "free",
+      "category": "libc"
+    },
+    {
+      "id": "imp:socket",
+      "name": "socket"
+    },
+    {
+      "id": "imp:connect",
+      "name": "connect"
+    }
+  ],
+  "strings": [
+    {
+      "id": "str:0x402000",
+      "value": "large fixture string 00 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402010",
+      "value": "large fixture string 01 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402020",
+      "value": "large fixture string 02 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402030",
+      "value": "large fixture string 03 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402040",
+      "value": "large fixture string 04 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402050",
+      "value": "large fixture string 05 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402060",
+      "value": "large fixture string 06 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402070",
+      "value": "large fixture string 07 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402080",
+      "value": "large fixture string 08 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402090",
+      "value": "large fixture string 09 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x4020a0",
+      "value": "large fixture string 10 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x4020b0",
+      "value": "large fixture string 11 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x4020c0",
+      "value": "large fixture string 12 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x4020d0",
+      "value": "large fixture string 13 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x4020e0",
+      "value": "large fixture string 14 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x4020f0",
+      "value": "large fixture string 15 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402100",
+      "value": "large fixture string 16 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402110",
+      "value": "large fixture string 17 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402120",
+      "value": "large fixture string 18 /tmp/ignored.txt"
+    },
+    {
+      "id": "str:0x402130",
+      "value": "large fixture string 19 /tmp/ignored.txt"
+    }
+  ],
+  "globals": [
+    {
+      "id": "glb:0x405000",
+      "name": "global_state"
+    }
+  ],
+  "edges": [
+    {
+      "from": "fn:0x401000",
+      "to": "fn:0x401100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401000",
+      "to": "fn:0x401700",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401000",
+      "to": "fn:0x401d00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401000",
+      "to": "imp:puts",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401000",
+      "to": "str:0x402000",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "fn:0x401200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "fn:0x401800",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "fn:0x401e00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "imp:malloc",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401100",
+      "to": "str:0x402010",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "fn:0x401300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "fn:0x401900",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "fn:0x401f00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "imp:free",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401200",
+      "to": "str:0x402020",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401300",
+      "to": "fn:0x401400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401300",
+      "to": "fn:0x401a00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401300",
+      "to": "fn:0x402000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401300",
+      "to": "imp:socket",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401300",
+      "to": "str:0x402030",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401400",
+      "to": "fn:0x401500",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401400",
+      "to": "fn:0x401b00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401400",
+      "to": "fn:0x402100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401400",
+      "to": "imp:connect",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401400",
+      "to": "str:0x402040",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401500",
+      "to": "fn:0x401600",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401500",
+      "to": "fn:0x401c00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401500",
+      "to": "fn:0x402200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401500",
+      "to": "imp:puts",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401500",
+      "to": "str:0x402050",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401600",
+      "to": "fn:0x401700",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401600",
+      "to": "fn:0x401d00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401600",
+      "to": "fn:0x402300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401600",
+      "to": "imp:malloc",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401600",
+      "to": "str:0x402060",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401700",
+      "to": "fn:0x401800",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401700",
+      "to": "fn:0x401e00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401700",
+      "to": "fn:0x401000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401700",
+      "to": "imp:free",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401700",
+      "to": "str:0x402070",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401800",
+      "to": "fn:0x401900",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401800",
+      "to": "fn:0x401f00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401800",
+      "to": "fn:0x401100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401800",
+      "to": "imp:socket",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401800",
+      "to": "str:0x402080",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401900",
+      "to": "fn:0x401a00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401900",
+      "to": "fn:0x402000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401900",
+      "to": "fn:0x401200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401900",
+      "to": "imp:connect",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401900",
+      "to": "str:0x402090",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401a00",
+      "to": "fn:0x401b00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401a00",
+      "to": "fn:0x402100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401a00",
+      "to": "fn:0x401300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401a00",
+      "to": "imp:puts",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401a00",
+      "to": "str:0x4020a0",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401b00",
+      "to": "fn:0x401c00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401b00",
+      "to": "fn:0x402200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401b00",
+      "to": "fn:0x401400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401b00",
+      "to": "imp:malloc",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401b00",
+      "to": "str:0x4020b0",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401c00",
+      "to": "fn:0x401d00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401c00",
+      "to": "fn:0x402300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401c00",
+      "to": "fn:0x401500",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401c00",
+      "to": "imp:free",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401c00",
+      "to": "str:0x4020c0",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401d00",
+      "to": "fn:0x401e00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401d00",
+      "to": "fn:0x401000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401d00",
+      "to": "fn:0x401600",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401d00",
+      "to": "imp:socket",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401d00",
+      "to": "str:0x4020d0",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401e00",
+      "to": "fn:0x401f00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401e00",
+      "to": "fn:0x401100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401e00",
+      "to": "fn:0x401700",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401e00",
+      "to": "imp:connect",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401e00",
+      "to": "str:0x4020e0",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x401f00",
+      "to": "fn:0x402000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401f00",
+      "to": "fn:0x401200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401f00",
+      "to": "fn:0x401800",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401f00",
+      "to": "imp:puts",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x401f00",
+      "to": "str:0x4020f0",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x402000",
+      "to": "fn:0x402100",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402000",
+      "to": "fn:0x401300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402000",
+      "to": "fn:0x401900",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402000",
+      "to": "imp:malloc",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402000",
+      "to": "str:0x402100",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x402100",
+      "to": "fn:0x402200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402100",
+      "to": "fn:0x401400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402100",
+      "to": "fn:0x401a00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402100",
+      "to": "imp:free",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402100",
+      "to": "str:0x402110",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x402200",
+      "to": "fn:0x402300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402200",
+      "to": "fn:0x401500",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402200",
+      "to": "fn:0x401b00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402200",
+      "to": "imp:socket",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402200",
+      "to": "str:0x402120",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x402300",
+      "to": "fn:0x401000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402300",
+      "to": "fn:0x401600",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402300",
+      "to": "fn:0x401c00",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402300",
+      "to": "imp:connect",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x402300",
+      "to": "str:0x402130",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x404000",
+      "to": "fn:0x401000",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x404200",
+      "to": "imp:malloc",
+      "kind": "call"
+    }
+  ]
+}
