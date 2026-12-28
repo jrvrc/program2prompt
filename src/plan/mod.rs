@@ -85,9 +85,15 @@ pub struct Plan {
     pub budget: usize,
     pub estimated_tokens: usize,
     pub full_app_tokens: usize,
+    #[serde(default = "default_direction")]
+    pub direction: String,
     pub requested_seeds: Vec<String>,
     pub resolved_seeds: Vec<String>,
     pub steps: Vec<PlanStep>,
+}
+
+fn default_direction() -> String {
+    "forward".to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +103,38 @@ pub enum PlanMode {
     Slice,
     Skeleton,
     MapReduce,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanDirection {
+    Forward,
+    Backward,
+    Both,
+}
+
+impl PlanDirection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PlanDirection::Forward => "forward",
+            PlanDirection::Backward => "backward",
+            PlanDirection::Both => "both",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanOptions {
+    pub mode: PlanMode,
+    pub direction: PlanDirection,
+}
+
+impl Default for PlanOptions {
+    fn default() -> Self {
+        Self {
+            mode: PlanMode::Auto,
+            direction: PlanDirection::Forward,
+        }
+    }
 }
 
 pub const ENTRY_SEED: &str = "entry";
@@ -143,6 +181,67 @@ pub fn resolve_entrypoint_seeds(graph: &Graph) -> Vec<String> {
     resolved.into_iter().collect()
 }
 
+fn non_app_seed_referencers(
+    graph: &Graph,
+    nodes_by_id: &BTreeMap<&str, &GraphNode>,
+    seed_node: &GraphNode,
+) -> Vec<String> {
+    let mut referencers = BTreeSet::new();
+    let mut callers_of_thunk: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    if seed_node.kind == "import" {
+        for edge in &graph.edges {
+            if edge.kind != "call" {
+                continue;
+            }
+            let Some(from) = nodes_by_id.get(edge.from_id.as_str()) else {
+                continue;
+            };
+            let Some(to) = nodes_by_id.get(edge.to_id.as_str()) else {
+                continue;
+            };
+            if from.kind == "function"
+                && from.noise == "thunk"
+                && to.kind == "import"
+                && to.id == seed_node.id
+            {
+                callers_of_thunk.entry(from.id.clone()).or_default();
+            }
+        }
+        for edge in &graph.edges {
+            if !is_call_like_kind(&edge.kind) {
+                continue;
+            }
+            if !callers_of_thunk.contains_key(&edge.to_id) {
+                continue;
+            }
+            let Some(from) = nodes_by_id.get(edge.from_id.as_str()) else {
+                continue;
+            };
+            if from.kind == "function" && from.noise == "app" {
+                callers_of_thunk
+                    .entry(edge.to_id.clone())
+                    .or_default()
+                    .insert(from.id.clone());
+            }
+        }
+        for callers in callers_of_thunk.values() {
+            referencers.extend(callers.iter().cloned());
+        }
+    }
+    for edge in &graph.edges {
+        if edge.to_id != seed_node.id {
+            continue;
+        }
+        let Some(from) = nodes_by_id.get(edge.from_id.as_str()) else {
+            continue;
+        };
+        if from.kind == "function" && from.noise == "app" {
+            referencers.insert(from.id.clone());
+        }
+    }
+    referencers.into_iter().collect()
+}
+
 fn resolve_requested_seeds(
     graph: &Graph,
     nodes_by_id: &BTreeMap<&str, &GraphNode>,
@@ -163,9 +262,20 @@ fn resolve_requested_seeds(
         let Some(node) = nodes_by_id.get(seed.as_str()) else {
             bail!("unknown seed node '{seed}'");
         };
+        if matches!(node.kind.as_str(), "import" | "string" | "global") {
+            let referencers = non_app_seed_referencers(graph, nodes_by_id, node);
+            if referencers.is_empty() {
+                bail!(
+                    "seed '{seed}' ({}) is not referenced by any app function",
+                    node.kind
+                );
+            }
+            resolved.extend(referencers);
+            continue;
+        }
         if node.kind != "function" {
             bail!(
-                "seed '{seed}' is not a function (kind={}, noise={})",
+                "seed '{seed}' is not a function or a supported sink/string/global node (kind={}, noise={})",
                 node.kind,
                 node.noise
             );
@@ -378,6 +488,29 @@ pub fn build_plan_with_mode(
     tokenizer: &dyn Tokenizer,
     requested_mode: PlanMode,
 ) -> Result<Plan> {
+    build_plan_with_options(
+        graph,
+        bodies,
+        budget,
+        seeds,
+        tokenizer,
+        &PlanOptions {
+            mode: requested_mode,
+            direction: PlanDirection::Forward,
+        },
+    )
+}
+
+pub fn build_plan_with_options(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    budget: usize,
+    seeds: &[String],
+    tokenizer: &dyn Tokenizer,
+    options: &PlanOptions,
+) -> Result<Plan> {
+    let requested_mode = options.mode;
+    let direction = options.direction;
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
@@ -395,8 +528,8 @@ pub fn build_plan_with_mode(
             bodies,
             budget,
             full_cost,
-            requested_seeds,
-            resolved_seeds,
+            direction,
+            (requested_seeds, resolved_seeds),
             tokenizer,
         );
     }
@@ -406,7 +539,8 @@ pub fn build_plan_with_mode(
             if full_cost <= budget {
                 ("full", full_step, full_cost)
             } else if !resolved_seeds.is_empty() {
-                let step = make_slice_step(graph, bodies, &resolved_seeds, budget, tokenizer);
+                let step =
+                    make_slice_step(graph, bodies, &resolved_seeds, direction, budget, tokenizer);
                 let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
                 ("slice", step, estimate)
             } else {
@@ -427,7 +561,8 @@ pub fn build_plan_with_mode(
             if resolved_seeds.is_empty() {
                 bail!("slice mode requires at least one --seed");
             }
-            let step = make_slice_step(graph, bodies, &resolved_seeds, budget, tokenizer);
+            let step =
+                make_slice_step(graph, bodies, &resolved_seeds, direction, budget, tokenizer);
             let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
             ("slice", step, estimate)
         }
@@ -448,6 +583,7 @@ pub fn build_plan_with_mode(
         budget,
         estimated_tokens,
         full_app_tokens: full_cost,
+        direction: direction.as_str().to_string(),
         requested_seeds,
         resolved_seeds,
         steps: vec![step],
@@ -591,41 +727,87 @@ fn make_full_step(graph: &Graph) -> PlanStep {
     }
 }
 
-fn call_neighbors(graph: &Graph) -> BTreeMap<String, BTreeSet<String>> {
+fn app_call_adjacency(
+    graph: &Graph,
+) -> (
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeMap<String, BTreeSet<String>>,
+) {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
         .map(|node| (node.id.as_str(), node))
         .collect();
-    let mut neighbors: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for node in &graph.nodes {
-        if node.kind == "function" && node.noise == "app" {
-            neighbors.entry(node.id.clone()).or_default();
+    let mut outgoing_edges: BTreeMap<&str, Vec<&GraphEdge>> = BTreeMap::new();
+    for edge in &graph.edges {
+        if is_call_like_kind(&edge.kind) {
+            outgoing_edges
+                .entry(edge.from_id.as_str())
+                .or_default()
+                .push(edge);
         }
     }
-    for edge in &graph.edges {
-        if !is_call_like_kind(&edge.kind) {
-            continue;
+    let mut forward: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for node in &graph.nodes {
+        if node.kind == "function" && node.noise == "app" {
+            forward.entry(node.id.clone()).or_default();
         }
-        let Some(from) = nodes_by_id.get(edge.from_id.as_str()) else {
-            continue;
-        };
-        let Some(to) = nodes_by_id.get(edge.to_id.as_str()) else {
-            continue;
-        };
-        if from.kind == "function"
-            && from.noise == "app"
-            && to.kind == "function"
-            && to.noise == "app"
-        {
-            neighbors
-                .entry(from.id.clone())
-                .or_default()
-                .insert(to.id.clone());
-            neighbors
-                .entry(to.id.clone())
-                .or_default()
-                .insert(from.id.clone());
+    }
+    let app_ids: Vec<String> = forward.keys().cloned().collect();
+    for app_id in app_ids {
+        let mut stack = vec![app_id.clone()];
+        let mut visited: BTreeSet<String> = BTreeSet::new();
+        visited.insert(app_id.clone());
+        while let Some(current) = stack.pop() {
+            if let Some(edges) = outgoing_edges.get(current.as_str()) {
+                for edge in edges {
+                    let Some(target) = nodes_by_id.get(edge.to_id.as_str()) else {
+                        continue;
+                    };
+                    if target.kind != "function" {
+                        continue;
+                    }
+                    if target.noise == "app" {
+                        if target.id != app_id {
+                            forward
+                                .entry(app_id.clone())
+                                .or_default()
+                                .insert(target.id.clone());
+                        }
+                    } else if target.noise == "thunk" && visited.insert(target.id.clone()) {
+                        stack.push(target.id.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut backward: BTreeMap<String, BTreeSet<String>> = forward
+        .keys()
+        .map(|id| (id.clone(), BTreeSet::new()))
+        .collect();
+    for (from, targets) in &forward {
+        for to in targets {
+            backward.entry(to.clone()).or_default().insert(from.clone());
+        }
+    }
+    (forward, backward)
+}
+
+fn slice_neighbors(
+    forward: &BTreeMap<String, BTreeSet<String>>,
+    backward: &BTreeMap<String, BTreeSet<String>>,
+    id: &str,
+    direction: PlanDirection,
+) -> BTreeSet<String> {
+    let mut neighbors = BTreeSet::new();
+    if matches!(direction, PlanDirection::Forward | PlanDirection::Both) {
+        if let Some(next) = forward.get(id) {
+            neighbors.extend(next.iter().cloned());
+        }
+    }
+    if matches!(direction, PlanDirection::Backward | PlanDirection::Both) {
+        if let Some(previous) = backward.get(id) {
+            neighbors.extend(previous.iter().cloned());
         }
     }
     neighbors
@@ -635,6 +817,7 @@ fn make_slice_step(
     graph: &Graph,
     bodies: &BTreeMap<String, BodyRecord>,
     seeds: &[String],
+    direction: PlanDirection,
     budget: usize,
     tokenizer: &dyn Tokenizer,
 ) -> PlanStep {
@@ -643,7 +826,7 @@ fn make_slice_step(
         .iter()
         .map(|node| (node.id.as_str(), node))
         .collect();
-    let neighbors = call_neighbors(graph);
+    let (forward, backward) = app_call_adjacency(graph);
     let mut heap: BinaryHeap<Reverse<(u32, i64, String)>> = BinaryHeap::new();
     let mut queued: BTreeSet<String> = BTreeSet::new();
     for seed in seeds {
@@ -673,12 +856,10 @@ fn make_slice_step(
         remaining -= cost;
         selected.insert(id.clone(), representation);
         included_order.push(id.clone());
-        if let Some(next) = neighbors.get(&id) {
-            for neighbor in next {
-                if queued.insert(neighbor.clone()) {
-                    if let Some(next_node) = nodes_by_id.get(neighbor.as_str()) {
-                        heap.push(Reverse((depth + 1, -next_node.relevance, neighbor.clone())));
-                    }
+        for neighbor in slice_neighbors(&forward, &backward, &id, direction) {
+            if queued.insert(neighbor.clone()) {
+                if let Some(next_node) = nodes_by_id.get(neighbor.as_str()) {
+                    heap.push(Reverse((depth + 1, -next_node.relevance, neighbor.clone())));
                 }
             }
         }
@@ -1351,8 +1532,8 @@ fn build_map_reduce_plan(
     bodies: &BTreeMap<String, BodyRecord>,
     budget: usize,
     full_cost: usize,
-    requested_seeds: Vec<String>,
-    resolved_seeds: Vec<String>,
+    direction: PlanDirection,
+    (requested_seeds, resolved_seeds): (Vec<String>, Vec<String>),
     tokenizer: &dyn Tokenizer,
 ) -> Result<Plan> {
     let leaf_budget = budget.saturating_sub(MAP_REDUCE_LEAF_SAFETY_TOKENS);
@@ -1564,6 +1745,7 @@ fn build_map_reduce_plan(
         budget,
         estimated_tokens,
         full_app_tokens: full_cost,
+        direction: direction.as_str().to_string(),
         requested_seeds,
         resolved_seeds,
         steps,
@@ -1683,4 +1865,202 @@ fn estimate_plan_step_internal(
         cost += tokenizer.count_tokens(&reduce_leaf_extra_text(&step.leaf_step_ids));
     }
     cost
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{BodyRecord, EdgeRow, NodeRow};
+    use crate::graph;
+    use crate::tokenizer::DeterministicTokenizer;
+
+    fn node(id: &str, kind: &str, name: &str, entry: bool) -> NodeRow {
+        NodeRow {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            name: name.to_string(),
+            category: String::new(),
+            address: None,
+            is_entry: entry,
+            is_export: false,
+            is_import: kind == "import",
+            is_library: false,
+            noise: "app".to_string(),
+            relevance: 0,
+            token_count: 0,
+            scc_id: None,
+            topo_order: None,
+            distance: None,
+            status: "complete".to_string(),
+            untrusted: true,
+        }
+    }
+
+    fn edge(from: &str, to: &str, kind: &str) -> EdgeRow {
+        EdgeRow {
+            from_id: from.to_string(),
+            to_id: to.to_string(),
+            kind: kind.to_string(),
+        }
+    }
+
+    fn synthetic_graph() -> Graph {
+        let meta = BTreeMap::from([
+            ("binary_sha256".to_string(), "abc123".to_string()),
+            ("binary_name".to_string(), "synthetic".to_string()),
+            ("zword_version".to_string(), "0.2.6".to_string()),
+        ]);
+        let rows = vec![
+            node("fn:0x1000", "function", "main", true),
+            node("fn:0x1100", "function", "caller", false),
+            node("fn:0x1200", "function", "child", false),
+            node("fn:0x1300", "function", "grandchild", false),
+            node("fn:0x2000", "function", "puts@plt", false),
+            node("imp:puts", "import", "puts", false),
+            node("str:0x3000", "string", "info", false),
+        ];
+        let edges = vec![
+            edge("fn:0x1100", "fn:0x1000", "call"),
+            edge("fn:0x1000", "fn:0x1200", "call"),
+            edge("fn:0x1200", "fn:0x1300", "call"),
+            edge("fn:0x1000", "fn:0x2000", "call"),
+            edge("fn:0x2000", "imp:puts", "call"),
+            edge("fn:0x1100", "str:0x3000", "string"),
+        ];
+        let bodies: BTreeMap<String, BodyRecord> = rows
+            .iter()
+            .filter(|row| row.kind == "function")
+            .map(|row| {
+                (
+                    row.id.clone(),
+                    BodyRecord {
+                        text: format!("void {}() {{}}\n", row.name),
+                        status: "complete".to_string(),
+                        assumes: Vec::new(),
+                        untrusted: true,
+                    },
+                )
+            })
+            .collect();
+        graph::analyze(&meta, &rows, &edges, &bodies, &DeterministicTokenizer)
+            .expect("synthetic graph analysis")
+    }
+
+    #[test]
+    fn non_app_seeds_resolve_through_thunk_and_direct_edges() {
+        let graph = synthetic_graph();
+        let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node))
+            .collect();
+
+        let (requested, resolved) = resolve_requested_seeds(
+            &graph,
+            &nodes_by_id,
+            &[
+                "imp:puts".to_string(),
+                "str:0x3000".to_string(),
+                "str:0x3000".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            requested,
+            vec!["imp:puts".to_string(), "str:0x3000".to_string()]
+        );
+        assert_eq!(
+            resolved,
+            vec!["fn:0x1000".to_string(), "fn:0x1100".to_string()]
+        );
+
+        let err =
+            resolve_requested_seeds(&graph, &nodes_by_id, &["glb:0xdead".to_string()]).unwrap_err();
+        assert!(err.to_string().contains("unknown seed node"));
+    }
+
+    #[test]
+    fn slice_direction_controls_expansion_and_is_recorded() {
+        let graph = synthetic_graph();
+        let bodies: BTreeMap<String, BodyRecord> = graph
+            .nodes
+            .iter()
+            .filter(|node| node.kind == "function" && node.noise == "app")
+            .map(|node| {
+                (
+                    node.id.clone(),
+                    BodyRecord {
+                        text: format!("void {}() {{}}\n", node.name),
+                        status: "complete".to_string(),
+                        assumes: Vec::new(),
+                        untrusted: true,
+                    },
+                )
+            })
+            .collect();
+        let seeds = vec!["fn:0x1200".to_string()];
+        let tokenizer = DeterministicTokenizer;
+
+        let forward = build_plan_with_options(
+            &graph,
+            &bodies,
+            50_000,
+            &seeds,
+            &tokenizer,
+            &PlanOptions {
+                mode: PlanMode::Slice,
+                direction: PlanDirection::Forward,
+            },
+        )
+        .unwrap();
+        assert_eq!(forward.direction, "forward");
+        let forward_ids: BTreeSet<&str> = forward.steps[0]
+            .node_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            forward_ids,
+            BTreeSet::from(["fn:0x1200", "fn:0x1300"]),
+            "forward slice must not pull in callers"
+        );
+
+        let backward = build_plan_with_options(
+            &graph,
+            &bodies,
+            50_000,
+            &seeds,
+            &tokenizer,
+            &PlanOptions {
+                mode: PlanMode::Slice,
+                direction: PlanDirection::Backward,
+            },
+        )
+        .unwrap();
+        assert_eq!(backward.direction, "backward");
+        let backward_ids: BTreeSet<&str> = backward.steps[0]
+            .node_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            backward_ids,
+            BTreeSet::from(["fn:0x1000", "fn:0x1100", "fn:0x1200"])
+        );
+
+        let both = build_plan_with_options(
+            &graph,
+            &bodies,
+            50_000,
+            &seeds,
+            &tokenizer,
+            &PlanOptions {
+                mode: PlanMode::Slice,
+                direction: PlanDirection::Both,
+            },
+        )
+        .unwrap();
+        assert_eq!(both.direction, "both");
+        assert_eq!(both.steps[0].node_ids.len(), 4);
+    }
 }

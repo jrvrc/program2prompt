@@ -45,6 +45,23 @@ impl From<BuildMode> for plan::PlanMode {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum DirectionArg {
+    Forward,
+    Backward,
+    Both,
+}
+
+impl From<DirectionArg> for plan::PlanDirection {
+    fn from(direction: DirectionArg) -> Self {
+        match direction {
+            DirectionArg::Forward => plan::PlanDirection::Forward,
+            DirectionArg::Backward => plan::PlanDirection::Backward,
+            DirectionArg::Both => plan::PlanDirection::Both,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum TokenizerArg {
     Heuristic,
     Cl100k,
@@ -93,6 +110,9 @@ enum Commands {
         /// Planning mode: auto, full, slice, skeleton, or map-reduce.
         #[arg(long, value_enum, default_value_t = BuildMode::Auto)]
         mode: BuildMode,
+        /// Slice expansion direction: forward, backward, or both.
+        #[arg(long, value_enum, default_value_t = DirectionArg::Forward)]
+        direction: DirectionArg,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -199,10 +219,10 @@ fn run_build(
     binary: &Path,
     budget: usize,
     seeds: &[String],
-    mode: plan::PlanMode,
     tokenizer: TokenizerKind,
     out_dir: &Path,
     options: ExtractionOptions<'_>,
+    plan_options: &plan::PlanOptions,
 ) -> Result<()> {
     if options.jobs == 0 {
         bail!("--jobs must be at least 1");
@@ -215,7 +235,8 @@ fn run_build(
     let graph = graph::analyze_db(&conn, &tokenizer)?;
     db::persist_analysis(&mut conn, &graph)?;
     let bodies = db::load_bodies(&conn)?;
-    let plan = plan::build_plan_with_mode(&graph, &bodies, budget, seeds, &tokenizer, mode)?;
+    let plan =
+        plan::build_plan_with_options(&graph, &bodies, budget, seeds, &tokenizer, plan_options)?;
     let prompts = render::render_plan(&graph, &plan, &bodies, &tokenizer)?;
 
     fs::create_dir_all(out_dir)
@@ -315,6 +336,7 @@ pub fn run() -> Result<()> {
             budget,
             seeds,
             mode,
+            direction,
             out,
             fixture,
             store,
@@ -325,7 +347,6 @@ pub fn run() -> Result<()> {
             &binary,
             budget,
             &seeds,
-            mode.into(),
             tokenizer.into(),
             &out,
             ExtractionOptions {
@@ -333,6 +354,10 @@ pub fn run() -> Result<()> {
                 zword: &zword,
                 store: &store,
                 jobs,
+            },
+            &plan::PlanOptions {
+                mode: mode.into(),
+                direction: direction.into(),
             },
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),

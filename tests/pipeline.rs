@@ -89,6 +89,30 @@ fn run_build_mode(
     cmd.output().expect("run program2prompt build")
 }
 
+fn run_build_with_extra_args(
+    input: &Path,
+    fixture: &Path,
+    budget: usize,
+    extra: &[&str],
+    out_dir: &Path,
+) -> Output {
+    let mut cmd = Command::new(binary_path());
+    cmd.arg("build")
+        .arg(input)
+        .arg("--budget")
+        .arg(budget.to_string())
+        .arg("--out")
+        .arg(out_dir)
+        .arg("--fixture")
+        .arg(fixture)
+        .arg("--jobs")
+        .arg("4");
+    for arg in extra {
+        cmd.arg(arg);
+    }
+    cmd.output().expect("run program2prompt build")
+}
+
 fn prompt_files(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
@@ -1187,4 +1211,122 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
         count_occurrences(&prompt, "<untrusted_text kind=\""),
         count_occurrences(&prompt, "</untrusted_text>")
     );
+}
+
+#[test]
+fn sink_and_string_seeds_slice_backward_through_thunks_and_reject_unreferenced() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-sink-seed-binary");
+    let fixture = zword_fixture_path("sample-normalized.json");
+
+    let imp_out = temp.path().join("imp-backward-a");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        1000,
+        &[
+            "--mode",
+            "slice",
+            "--seed",
+            "imp:puts",
+            "--direction",
+            "backward",
+        ],
+        &imp_out,
+    );
+    assert_success(&output);
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(imp_out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.mode, "slice");
+    assert_eq!(plan.direction, "backward");
+    assert_eq!(plan.requested_seeds, vec!["imp:puts".to_string()]);
+    // fn:0x11f1 (main) -> fn:0x1060 (PLT thunk) -> imp:puts.
+    assert_eq!(plan.resolved_seeds, vec!["fn:0x11f1".to_string()]);
+    assert!(plan.steps[0].node_ids.contains(&"fn:0x11f1".to_string()));
+    let prompt = fs::read_to_string(imp_out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("- `fn:0x11f1` -> `imp:puts` (call via `fn:0x1060`)"));
+
+    let str_out = temp.path().join("str-backward");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        1000,
+        &[
+            "--mode",
+            "slice",
+            "--seed",
+            "str:0x2004",
+            "--direction",
+            "backward",
+        ],
+        &str_out,
+    );
+    assert_success(&output);
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(str_out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.requested_seeds, vec!["str:0x2004".to_string()]);
+    assert_eq!(plan.resolved_seeds, vec!["fn:0x11bc".to_string()]);
+    assert!(plan.steps[0].node_ids.contains(&"fn:0x11bc".to_string()));
+    assert!(plan.steps[0].node_ids.contains(&"fn:0x11f1".to_string()));
+    let prompt = fs::read_to_string(str_out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("- `fn:0x11f1` -> `fn:0x11bc` (call)"));
+    assert!(prompt.contains("- `fn:0x11bc` -> `str:0x2004` (string)"));
+
+    let determinism_first = temp.path().join("imp-determinism-a");
+    let determinism_second = temp.path().join("imp-determinism-b");
+    for out in [&determinism_first, &determinism_second] {
+        let store = out.with_extension("store");
+        let output = run_build_with_extra_args(
+            &input,
+            &fixture,
+            1000,
+            &[
+                "--mode",
+                "slice",
+                "--seed",
+                "imp:puts",
+                "--direction",
+                "backward",
+                "--store",
+                store.to_str().unwrap(),
+            ],
+            out,
+        );
+        assert_success(&output);
+    }
+    for name in ["graph.json", "plan.json", "prompt-001.md"] {
+        assert_eq!(
+            sha256_hex(&read(&determinism_first.join(name))),
+            sha256_hex(&read(&determinism_second.join(name))),
+            "{name} differs between fresh-store sink-seed runs"
+        );
+    }
+
+    let unreferenced = run_build_with_extra_args(
+        &input,
+        &fixture,
+        1000,
+        &[
+            "--mode",
+            "slice",
+            "--seed",
+            "glb:0x2000",
+            "--direction",
+            "backward",
+        ],
+        &temp.path().join("unreferenced"),
+    );
+    assert!(!unreferenced.status.success());
+    assert!(String::from_utf8_lossy(&unreferenced.stderr)
+        .contains("is not referenced by any app function"));
+
+    let unknown = run_build_with_extra_args(
+        &input,
+        &fixture,
+        1000,
+        &["--mode", "slice", "--seed", "imp:no_such_import"],
+        &temp.path().join("unknown"),
+    );
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown seed node"));
 }
