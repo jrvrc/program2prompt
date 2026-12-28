@@ -27,11 +27,21 @@ byte-identical artifacts across repeated runs.
 
 ## v0.5.0 — Pruning & Diff Polish + Multi-Format Validation (**planned**)
 
-- **Reserve budget for focused sink xrefs first.** Allocate budget for matching
-  `--focus-category` / `--sink` edges *before* expanding large digest bodies.
-  This addresses the real `/usr/bin/grep` finding where `main`'s digest
-  crowded out `58/61` matching sink xrefs at `--budget 8000` (`3/61`
-  included), while keeping pruning accounting exact and deterministic.
+- **Reserve budget for focused sink xrefs first.** Allocate compact prompt
+  budget for matching `--focus-category` / `--sink` targets *before* expanding
+  large digest bodies. For each matched sink target, plan and render **one
+  deterministic shortest entry→sink path** over call, `entry_callback`, and
+  thunk-collapsed edges. This addresses the real `/usr/bin/grep` finding where
+  `main`'s digest crowded out `58/61` matching sink xrefs at `--budget 8000`
+  (`3/61` included), while keeping pruning accounting exact and deterministic.
+  Alongside each reported path, include **per-sink omitted accounting**: exact
+  `omitted_xrefs` (`total_xrefs - included_xrefs` for that sink) and a
+  **capped saturating `alternate_dag_paths` count** computed in `O(V + E)` via
+  dynamic programming on the existing Tarjan SCC condensation DAG. Explicitly
+  label this as a condensation-DAG path count, not exponential enumeration of
+  all simple cyclic paths. Sinks with no direct or callback path from
+  entrypoints are explicitly flagged as `unreachable_from_entry (xrefs: N)`
+  instead of being dropped, helping spot dead code or indirect calls/callbacks.
 - **Make `diff --format text` report digest changes in detail.** Enrich
   changed-digest entries such as `~ fn:0x5120: digest -> digest` with what
   changed (for example excerpt line count, token delta, or a deterministic
