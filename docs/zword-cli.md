@@ -179,7 +179,7 @@ extraction stage:
     }
   ],
   "imports": [
-    { "id": "imp:puts", "name": "puts", "category": "libc" }
+    { "id": "imp:puts", "name": "puts", "category": "io" }
   ],
   "strings": [
     { "id": "str:0x402000", "value": "hello" }

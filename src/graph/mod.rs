@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::db::{self, BodyRecord, EdgeRow, NodeRow};
 use crate::tokenizer::Tokenizer;
 
+pub mod imports;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BinaryInfo {
     pub sha256: String,
@@ -246,11 +248,16 @@ pub fn analyze(
         let noise = classify_noise(row, body);
         let snippet = canonical_snippet(row, body);
         let token_count = tokenizer.count_tokens(&snippet);
+        let category = if row.kind == "import" {
+            imports::classify_import(&row.name).to_string()
+        } else {
+            row.category.clone()
+        };
         nodes.push(GraphNode {
             id: row.id.clone(),
             kind: row.kind.clone(),
             name: row.name.clone(),
-            category: row.category.clone(),
+            category,
             address: row.address,
             is_entry: row.is_entry,
             is_export: row.is_export,

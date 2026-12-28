@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::graph::imports::classify_import;
 use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
 use crate::tokenizer::Tokenizer;
 
@@ -34,6 +35,7 @@ impl PlanEdge {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ImportGroup {
     pub category: String,
+    pub count: usize,
     pub ids: Vec<String>,
 }
 
@@ -198,56 +200,7 @@ fn categorize_import(node: &GraphNode) -> String {
     if !node.category.trim().is_empty() {
         return node.category.trim().to_string();
     }
-    let lower = node.name.to_ascii_lowercase();
-    let base = lower.split('@').next().unwrap_or(&lower);
-    if [
-        "socket",
-        "connect",
-        "bind",
-        "listen",
-        "accept",
-        "send",
-        "recv",
-        "sendto",
-        "recvfrom",
-        "getaddrinfo",
-        "freeaddrinfo",
-        "setsockopt",
-        "getsockopt",
-        "inet_",
-    ]
-    .iter()
-    .any(|prefix| base.starts_with(prefix))
-    {
-        return "network".to_string();
-    }
-    if [
-        "fork",
-        "exec",
-        "wait",
-        "system",
-        "kill",
-        "popen",
-        "posix_spawn",
-    ]
-    .iter()
-    .any(|prefix| base.starts_with(prefix))
-    {
-        return "process".to_string();
-    }
-    if [
-        "puts", "printf", "fprintf", "sprintf", "snprintf", "malloc", "calloc", "realloc", "free",
-        "memcpy", "memmove", "memset", "memcmp", "strlen", "strcpy", "strncpy", "strcmp",
-        "strncmp", "fopen", "fclose", "fread", "fwrite", "read", "write", "open", "close", "exit",
-        "abort", "getenv", "atoi", "atol",
-    ]
-    .contains(&base)
-        || base.starts_with("__libc_")
-        || base.starts_with("pthread_")
-    {
-        return "libc".to_string();
-    }
-    "other".to_string()
+    classify_import(&node.name).to_string()
 }
 
 fn import_groups(graph: &Graph, allowed: Option<&BTreeSet<String>>) -> Vec<ImportGroup> {
@@ -271,7 +224,12 @@ fn import_groups(graph: &Graph, allowed: Option<&BTreeSet<String>>) -> Vec<Impor
         .map(|(category, mut ids)| {
             ids.sort();
             ids.dedup();
-            ImportGroup { category, ids }
+            let count = ids.len();
+            ImportGroup {
+                category,
+                count,
+                ids,
+            }
         })
         .collect()
 }

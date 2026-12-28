@@ -226,6 +226,51 @@ fn mode_selection_full_slice_skeleton() {
 }
 
 #[test]
+fn skeleton_imports_are_categorized_sorted_and_counted() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-import-categories-binary");
+    let out = temp.path().join("skeleton");
+    let output = run_build(&input, &fixture_path("large.json"), 1000, &[], &out);
+    assert_success(&output);
+
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    let groups = &plan.steps[0].import_groups;
+    let keys: Vec<(String, String)> = groups
+        .iter()
+        .flat_map(|group| {
+            group
+                .ids
+                .iter()
+                .map(move |id| (group.category.clone(), id.clone()))
+        })
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted);
+    assert!(groups
+        .iter()
+        .all(|group| group.count == group.ids.len() && group.count > 0));
+    assert_eq!(
+        groups
+            .iter()
+            .map(|group| (group.category.as_str(), group.count))
+            .collect::<Vec<_>>(),
+        vec![("io", 1), ("memory", 2), ("network", 2)]
+    );
+
+    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("### io (1 imports)"));
+    assert!(prompt.contains("### memory (2 imports)"));
+    assert!(prompt.contains("### network (2 imports)"));
+    assert!(!prompt.contains("### libc"));
+    let io_pos = prompt.find("### io").unwrap();
+    let memory_pos = prompt.find("### memory").unwrap();
+    let network_pos = prompt.find("### network").unwrap();
+    assert!(io_pos < memory_pos && memory_pos < network_pos);
+}
+
+#[test]
 fn scc_cycle_collapse_is_deterministic() {
     let temp = TempDir::new().unwrap();
     let input = write_input_binary(temp.path(), "synthetic-recursive-binary");

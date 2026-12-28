@@ -115,6 +115,7 @@ struct NodeRefCtx {
 #[derive(Serialize)]
 struct ImportGroupCtx {
     category: String,
+    count: usize,
     imports: Vec<NodeRefCtx>,
 }
 
@@ -345,6 +346,7 @@ fn build_step_context(
         }
         import_groups.push(ImportGroupCtx {
             category: group.category.clone(),
+            count: group.count,
             imports,
         });
     }

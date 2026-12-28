@@ -17,7 +17,13 @@ Handlebars prompt rendering with a top-level trust notice, compact inline JSON
 quoting for single-line untrusted symbols/strings/assumptions, and escaped
 `<untrusted_text>` fences for multiline bodies/strings. Prompt edges collapse
 one-hop calls through import thunks while `graph.json`/`plan.json` retain raw
-edges.
+edges. Entrypoints that pass a resolved callback to `__libc_start_main` gain a
+distinct `entry_callback` planning edge rather than a mislabeled direct call.
+Imports are classified deterministically into stable categories
+(`filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`,
+`signals`, `concurrency`, `runtime`, `other`). Categorized import sections are
+sorted by `(category, id)`, show per-category import counts, and omit empty
+categories.
 
 `ZwordCliExtractor` integrates the verified `zword` CLI interface recorded in
 [`docs/zword-cli.md`](docs/zword-cli.md). It pins **zword 0.2.6** (commit
