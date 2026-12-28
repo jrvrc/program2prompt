@@ -1455,3 +1455,199 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     assert!(!unknown_sink.status.success());
     assert!(String::from_utf8_lossy(&unknown_sink.stderr).contains("unknown sink node"));
 }
+
+#[test]
+fn diff_command_reports_identical_and_modified_graphs_and_plans() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-diff-binary");
+    let fixture = fixture_path("focus.json");
+
+    let low_out = temp.path().join("diff-low");
+    let high_out = temp.path().join("diff-high");
+    let output =
+        run_build_with_extra_args(&input, &fixture, 560, &["--mode", "skeleton"], &low_out);
+    assert_success(&output);
+    let output =
+        run_build_with_extra_args(&input, &fixture, 700, &["--mode", "skeleton"], &high_out);
+    assert_success(&output);
+
+    // Identical graphs: default exit 0 and --exit-code exit 0.
+    for extra in [Vec::<&str>::new(), vec!["--exit-code"]] {
+        let mut cmd = Command::new(binary_path());
+        cmd.arg("diff")
+            .arg(low_out.join("graph.json"))
+            .arg(high_out.join("graph.json"));
+        for arg in &extra {
+            cmd.arg(arg);
+        }
+        let output = cmd.output().unwrap();
+        assert_success(&output);
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["kind"], "graph");
+        assert_eq!(json["identical"], true);
+    }
+
+    // Different budgets on the same binary: plan JSON and text output.
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("plan.json"))
+        .arg(high_out.join("plan.json"))
+        .arg("--format")
+        .arg("json")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let plan_diff: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan_diff["kind"], "plan");
+    assert_eq!(plan_diff["identical"], false);
+    assert!(plan_diff["estimated_tokens_delta"].as_i64().unwrap() > 0);
+    assert!(plan_diff["metadata_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|change| change["field"] == "budget"
+            && change["left"] == 560
+            && change["right"] == 700));
+    assert!(!plan_diff["added_representations"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("plan.json"))
+        .arg(high_out.join("plan.json"))
+        .arg("--format")
+        .arg("text")
+        .arg("--exit-code")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("plan diff: changed"));
+    assert!(text.contains("budget: 560 -> 700"));
+    assert!(text.contains("added_representations"));
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("plan.json"))
+        .arg(low_out.join("plan.json"))
+        .arg("--exit-code")
+        .arg("--format")
+        .arg("text")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("plan diff: identical"));
+
+    // Modified graph artifact: status/category/classification and edge changes.
+    let mut graph_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(low_out.join("graph.json")).unwrap()).unwrap();
+    let nodes = graph_json["nodes"].as_array_mut().unwrap();
+    for node in nodes.iter_mut() {
+        if node["id"] == "fn:0x1400" {
+            node["status"] = serde_json::Value::String("partial".to_string());
+            node["category"] = serde_json::Value::String("network".to_string());
+            node["noise"] = serde_json::Value::String("thunk".to_string());
+        }
+    }
+    graph_json["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "from": "fn:0x1400",
+            "to": "imp:execve",
+            "kind": "call"
+        }));
+    let modified_graph_path = temp.path().join("graph-modified.json");
+    fs::write(
+        &modified_graph_path,
+        serde_json::to_string_pretty(&graph_json).unwrap() + "\n",
+    )
+    .unwrap();
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("graph.json"))
+        .arg(&modified_graph_path)
+        .arg("--format")
+        .arg("json")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let graph_diff: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(graph_diff["identical"], false);
+    assert_eq!(graph_diff["status_changes"][0]["id"], "fn:0x1400");
+    assert_eq!(graph_diff["category_changes"][0]["to"], "network");
+    assert_eq!(graph_diff["classification_changes"][0]["to"], "thunk");
+    assert_eq!(graph_diff["added_edges"][0]["to"], "imp:execve");
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("graph.json"))
+        .arg(&modified_graph_path)
+        .arg("--format")
+        .arg("text")
+        .arg("--exit-code")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("graph diff: changed"));
+    assert!(text.contains("status_changes"));
+    assert!(text.contains("category_changes"));
+    assert!(text.contains("added_edges"));
+
+    // Modified plan artifact: seed, budget, representation, and edge changes.
+    let mut plan_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(low_out.join("plan.json")).unwrap()).unwrap();
+    plan_json["budget"] = serde_json::json!(999);
+    plan_json["resolved_seeds"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("fn:0x1300"));
+    plan_json["steps"][0]["representations"][0]["representation"] = serde_json::json!("digest");
+    plan_json["steps"][0]["representations"][0]["excerpt_lines"] = serde_json::json!(5);
+    plan_json["steps"][0]["top_edges"] = serde_json::json!([]);
+    plan_json["steps"][0]["edges"] = serde_json::json!([]);
+    let modified_plan_path = temp.path().join("plan-modified.json");
+    fs::write(
+        &modified_plan_path,
+        serde_json::to_string_pretty(&plan_json).unwrap() + "\n",
+    )
+    .unwrap();
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("plan.json"))
+        .arg(&modified_plan_path)
+        .arg("--kind")
+        .arg("plan")
+        .arg("--format")
+        .arg("json")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let plan_diff: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        plan_diff["seed_changes"]["resolved"]["added"][0],
+        "fn:0x1300"
+    );
+    assert_eq!(plan_diff["changed_representations"][0]["from"], "full");
+    assert_eq!(plan_diff["changed_representations"][0]["to"], "digest");
+    assert!(!plan_diff["removed_edges"].as_array().unwrap().is_empty());
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(low_out.join("plan.json"))
+        .arg(&modified_plan_path)
+        .arg("--format")
+        .arg("text")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("seed_changes"));
+    assert!(text.contains("changed_representations"));
+    assert!(text.contains("removed_edges"));
+}

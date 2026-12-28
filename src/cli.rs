@@ -8,6 +8,7 @@ use rusqlite::Connection;
 
 use crate::citations;
 use crate::db;
+use crate::diff;
 use crate::extract::zword_cli::default_jobs;
 use crate::extract::{Extractor, FixtureExtractor, ZwordCliExtractor};
 use crate::graph;
@@ -59,6 +60,29 @@ impl From<DirectionArg> for plan::PlanDirection {
             DirectionArg::Both => plan::PlanDirection::Both,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum DiffKindArg {
+    Auto,
+    Graph,
+    Plan,
+}
+
+impl DiffKindArg {
+    fn into_kind(self) -> Option<diff::DiffKind> {
+        match self {
+            DiffKindArg::Auto => None,
+            DiffKindArg::Graph => Some(diff::DiffKind::Graph),
+            DiffKindArg::Plan => Some(diff::DiffKind::Plan),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum DiffFormatArg {
+    Json,
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -151,6 +175,20 @@ enum Commands {
         /// Text file to scan, or `-` to read stdin.
         #[arg(long)]
         input: String,
+    },
+    /// Compare two graph.json or plan.json artifacts deterministically.
+    Diff {
+        left: PathBuf,
+        right: PathBuf,
+        /// Artifact kind: auto, graph, or plan.
+        #[arg(long, value_enum, default_value_t = DiffKindArg::Auto)]
+        kind: DiffKindArg,
+        /// Output format: json or text.
+        #[arg(long, value_enum, default_value_t = DiffFormatArg::Json)]
+        format: DiffFormatArg,
+        /// Exit 1 when differences are present and 0 when identical.
+        #[arg(long = "exit-code")]
+        exit_code: bool,
     },
 }
 
@@ -315,6 +353,25 @@ fn run_check_citations(db_path: &Path, input_path: &str) -> Result<()> {
     Ok(())
 }
 
+fn run_diff(
+    left: &Path,
+    right: &Path,
+    kind: DiffKindArg,
+    format: DiffFormatArg,
+    exit_code: bool,
+) -> Result<()> {
+    let output = diff::diff_paths(left, right, kind.into_kind())?;
+    let rendered = match format {
+        DiffFormatArg::Json => output.to_json_string()?,
+        DiffFormatArg::Text => output.to_text(),
+    };
+    print!("{rendered}");
+    if exit_code && !output.is_identical() {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
@@ -372,5 +429,12 @@ pub fn run() -> Result<()> {
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),
         Commands::CheckCitations { db, input } => run_check_citations(&db, &input),
+        Commands::Diff {
+            left,
+            right,
+            kind,
+            format,
+            exit_code,
+        } => run_diff(&left, &right, kind, format, exit_code),
     }
 }
