@@ -1,0 +1,175 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use rusqlite::Connection;
+
+use crate::db;
+use crate::extract::{Extractor, FixtureExtractor, ZwordCliExtractor};
+use crate::graph;
+use crate::plan;
+use crate::render;
+use crate::tokenizer::DeterministicTokenizer;
+
+#[derive(Debug, Parser)]
+#[command(name = "program2prompt", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Extract a binary (or normalized fixture) into the canonical SQLite store.
+    Extract {
+        binary: PathBuf,
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+    },
+    /// Run extract -> graph -> plan -> render and write deterministic artifacts.
+    Build {
+        binary: PathBuf,
+        #[arg(long)]
+        budget: usize,
+        #[arg(long = "seed")]
+        seeds: Vec<String>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+    },
+    /// Print summary counts for an extraction DB.
+    Inspect {
+        #[arg(long)]
+        db: PathBuf,
+    },
+}
+
+fn extractor_for(fixture: Option<&Path>) -> Box<dyn Extractor> {
+    match fixture {
+        Some(path) => Box::new(FixtureExtractor::new(path)),
+        None => Box::new(ZwordCliExtractor::unverified()),
+    }
+}
+
+fn write_file(path: &Path, contents: &[u8]) -> Result<()> {
+    fs::write(path, contents)
+        .with_context(|| format!("failed to write output file {}", path.display()))
+}
+
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
+    let mut json = serde_json::to_string_pretty(value).context("failed to serialize JSON")?;
+    json.push('\n');
+    write_file(path, json.as_bytes())
+}
+
+fn run_extract(binary: &Path, db_path: &Path, fixture: Option<&Path>) -> Result<()> {
+    let extractor = extractor_for(fixture);
+    let extraction = extractor.extract(binary)?;
+    if db_path.exists() {
+        fs::remove_file(db_path)
+            .with_context(|| format!("failed to replace existing DB {}", db_path.display()))?;
+    }
+    if let Some(parent) = db_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create directory {}", parent.display()))?;
+        }
+    }
+    let mut conn = Connection::open(db_path)
+        .with_context(|| format!("failed to open SQLite DB {}", db_path.display()))?;
+    db::write_extraction(&mut conn, &extraction)?;
+    let node_count = extraction.functions.len()
+        + extraction.imports.len()
+        + extraction.strings.len()
+        + extraction.globals.len();
+    println!(
+        "extracted {} nodes and {} edges using {} extractor",
+        node_count,
+        extraction.edges.len(),
+        extractor.kind()
+    );
+    Ok(())
+}
+
+fn run_build(
+    binary: &Path,
+    budget: usize,
+    seeds: &[String],
+    out_dir: &Path,
+    fixture: Option<&Path>,
+) -> Result<()> {
+    let extractor = extractor_for(fixture);
+    let extraction = extractor.extract(binary)?;
+    let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
+    db::write_extraction(&mut conn, &extraction)?;
+
+    let tokenizer = DeterministicTokenizer;
+    let graph = graph::analyze_db(&conn, &tokenizer)?;
+    db::persist_analysis(&mut conn, &graph)?;
+    let plan = plan::build_plan(&graph, budget, seeds, &tokenizer)?;
+    let bodies = db::load_bodies(&conn)?;
+    let prompts = render::render_plan(&graph, &plan, &bodies, &tokenizer)?;
+
+    fs::create_dir_all(out_dir)
+        .with_context(|| format!("failed to create output directory {}", out_dir.display()))?;
+    write_json(&out_dir.join("graph.json"), &graph)?;
+    write_json(&out_dir.join("plan.json"), &plan)?;
+    for prompt in &prompts {
+        write_file(&out_dir.join(&prompt.file_name), prompt.markdown.as_bytes())?;
+    }
+    println!(
+        "built mode={} estimated_tokens={} budget={} prompts={}",
+        plan.mode,
+        plan.estimated_tokens,
+        plan.budget,
+        prompts.len()
+    );
+    Ok(())
+}
+
+fn run_inspect(db_path: &Path) -> Result<()> {
+    if !db_path.exists() {
+        bail!("database {} does not exist", db_path.display());
+    }
+    let conn = Connection::open(db_path)
+        .with_context(|| format!("failed to open SQLite DB {}", db_path.display()))?;
+    let tokenizer = DeterministicTokenizer;
+    let graph = graph::analyze_db(&conn, &tokenizer)?;
+    let stats = &graph.stats;
+    println!("total_nodes: {}", stats.total_nodes);
+    println!("functions: {}", stats.functions);
+    println!("app: {}", stats.app);
+    println!("library: {}", stats.library);
+    println!("thunk: {}", stats.thunk);
+    println!("stub: {}", stats.stub);
+    println!("crt: {}", stats.crt);
+    println!("data: {}", stats.data);
+    println!("edges: {}", stats.edges);
+    println!("sccs: {}", stats.sccs);
+    println!("cyclic_sccs: {}", stats.cyclic_sccs);
+    println!("app_node_tokens: {}", stats.app_node_tokens);
+    Ok(())
+}
+
+pub fn run() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Extract {
+            binary,
+            db,
+            fixture,
+        } => run_extract(&binary, &db, fixture.as_deref()),
+        Commands::Build {
+            binary,
+            budget,
+            seeds,
+            out,
+            fixture,
+        } => run_build(&binary, budget, &seeds, &out, fixture.as_deref()),
+        Commands::Inspect { db } => run_inspect(&db),
+    }
+}
