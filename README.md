@@ -1,5 +1,7 @@
 # program2prompt
 
+[github.com/jrvrc/program2prompt](https://github.com/jrvrc/program2prompt)
+
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/tools/install)
 [![zword 0.2.6](https://img.shields.io/badge/zword-0.2.6-purple.svg)](https://github.com/sai2fast/zword)
