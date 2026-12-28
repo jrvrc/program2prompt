@@ -72,6 +72,49 @@ Binary
 | **Hallucination verification** | `check-citations` extracts canonical IDs, checks SQLite `nodes`, emits sorted JSON, and exits non-zero on missing IDs | Usually manual review or agent self-check; no deterministic citation firewall | Not applicable (source paths/links rather than canonical binary node IDs) | Manual cross-checking against exports |
 | **Offline operation** | Extraction with local `zword`/fixtures, planning, rendering, and citation checks are offline; embedded BPE vocabularies need no runtime downloads | Often requires MCP servers, live tooling, and network model endpoints | Packing is local; analysis still needs a separate model endpoint | Local exports, but no integrated budgeted prompt or verification pipeline |
 
+## Intended Use and Limitations
+
+`program2prompt` is a static binary-analysis and prompt-compilation tool. It is
+intended for lawful reverse engineering, interoperability research, security
+research, malware analysis, education, and analysis of open-source binaries
+such as GNU grep.
+
+### Intended use
+
+- Analyze binaries you own or are authorized to inspect, including stripped
+  x86-64 Linux ELF binaries and normalized JSON fixtures.
+- Produce deterministic call/xref graphs, token-budgeted prompts, and isolated
+  analyst inputs from compiled binaries.
+- Verify model-cited canonical IDs with `check-citations` and keep outputs
+  reproducible up to the external LLM inference step.
+
+### Limitations and responsible use
+
+- **Static analysis only.** `program2prompt` reads/hashes a target binary and
+  passes it to the pinned `zword` extractor; it does not execute the binary.
+  It does not bypass DRM, license checks, authentication, or other access
+  controls, and it does not grant authorization to analyze software you do not
+  have rights to inspect.
+- **You are responsible for legal compliance.** Copyright, license, contract,
+  trade-secret, and anti-circumvention rules vary by jurisdiction (for example,
+  US fair use is broader than the EU's specific exceptions). Using this tool
+  or publishing its output does not by itself establish permission. This
+  documentation is not legal advice.
+- **Generated prompts may contain copyrighted fragments.** Decompiled bodies,
+  strings, and metadata inside prompts are derived from the target binary.
+  Publish prompts or decompiled excerpts from proprietary targets only when
+  you have the right to do so; keep proprietary binaries, `.zword/` stores,
+  SQLite databases, and generated prompts out of public repositories.
+- **Current compatibility limits.** `v0.4.0` is verified on x86-64 Linux ELF
+  binaries; other formats and architectures depend on pinned `zword 0.2.6`
+  support and are not yet covered by repository fixtures or tests. No
+  signature database is applied yet (`sig_db_sha256` is empty).
+- **LLM output remains untrusted.** `check-citations` verifies that cited IDs
+  exist in the extracted database; it does not prove that the surrounding
+  analysis is correct. Review model output before relying on it.
+- **License and warranty.** The project is provided under Apache-2.0 without
+  warranties; see [`LICENSE`](LICENSE).
+
 ## Prerequisites & Installation
 
 ### Prerequisites
