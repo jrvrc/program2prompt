@@ -1,17 +1,19 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use rusqlite::Connection;
 
+use crate::citations;
 use crate::db;
 use crate::extract::zword_cli::default_jobs;
 use crate::extract::{Extractor, FixtureExtractor, ZwordCliExtractor};
 use crate::graph;
 use crate::plan;
 use crate::render;
-use crate::tokenizer::DeterministicTokenizer;
+use crate::tokenizer::TokenizerKind;
 
 #[derive(Debug, Parser)]
 #[command(name = "program2prompt", version, about)]
@@ -42,6 +44,23 @@ impl From<BuildMode> for plan::PlanMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum TokenizerArg {
+    Heuristic,
+    Cl100k,
+    O200k,
+}
+
+impl From<TokenizerArg> for TokenizerKind {
+    fn from(tokenizer: TokenizerArg) -> Self {
+        match tokenizer {
+            TokenizerArg::Heuristic => TokenizerKind::Heuristic,
+            TokenizerArg::Cl100k => TokenizerKind::Cl100k,
+            TokenizerArg::O200k => TokenizerKind::O200k,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Extract a binary (or normalized fixture) into the canonical SQLite store.
@@ -60,6 +79,9 @@ enum Commands {
         /// Concurrent zword callees workers (output is identical for any value).
         #[arg(long, default_value_t = default_jobs())]
         jobs: usize,
+        /// Tokenizer for node token counts and metadata: heuristic, cl100k, or o200k.
+        #[arg(long, value_enum, default_value_t = TokenizerArg::Heuristic)]
+        tokenizer: TokenizerArg,
     },
     /// Run extract -> graph -> plan -> render and write deterministic artifacts.
     Build {
@@ -84,11 +106,25 @@ enum Commands {
         /// Concurrent zword callees workers (output is identical for any value).
         #[arg(long, default_value_t = default_jobs())]
         jobs: usize,
+        /// Tokenizer for budgets and metadata: heuristic, cl100k, or o200k.
+        #[arg(long, value_enum, default_value_t = TokenizerArg::Heuristic)]
+        tokenizer: TokenizerArg,
     },
     /// Print summary counts for an extraction DB.
     Inspect {
         #[arg(long)]
         db: PathBuf,
+        /// Tokenizer for node token counts: heuristic, cl100k, or o200k.
+        #[arg(long, value_enum, default_value_t = TokenizerArg::Heuristic)]
+        tokenizer: TokenizerArg,
+    },
+    /// Check canonical node IDs cited in text against an extraction DB.
+    CheckCitations {
+        #[arg(long)]
+        db: PathBuf,
+        /// Text file to scan, or `-` to read stdin.
+        #[arg(long)]
+        input: String,
     },
 }
 
@@ -120,7 +156,12 @@ fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     write_file(path, json.as_bytes())
 }
 
-fn run_extract(binary: &Path, db_path: &Path, options: ExtractionOptions<'_>) -> Result<()> {
+fn run_extract(
+    binary: &Path,
+    db_path: &Path,
+    tokenizer: TokenizerKind,
+    options: ExtractionOptions<'_>,
+) -> Result<()> {
     if options.jobs == 0 {
         bail!("--jobs must be at least 1");
     }
@@ -139,6 +180,8 @@ fn run_extract(binary: &Path, db_path: &Path, options: ExtractionOptions<'_>) ->
     let mut conn = Connection::open(db_path)
         .with_context(|| format!("failed to open SQLite DB {}", db_path.display()))?;
     db::write_extraction(&mut conn, &extraction)?;
+    let graph = graph::analyze_db(&conn, &tokenizer)?;
+    db::persist_analysis(&mut conn, &graph)?;
     let node_count = extraction.functions.len()
         + extraction.imports.len()
         + extraction.strings.len()
@@ -157,6 +200,7 @@ fn run_build(
     budget: usize,
     seeds: &[String],
     mode: plan::PlanMode,
+    tokenizer: TokenizerKind,
     out_dir: &Path,
     options: ExtractionOptions<'_>,
 ) -> Result<()> {
@@ -168,7 +212,6 @@ fn run_build(
     let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
     db::write_extraction(&mut conn, &extraction)?;
 
-    let tokenizer = DeterministicTokenizer;
     let graph = graph::analyze_db(&conn, &tokenizer)?;
     db::persist_analysis(&mut conn, &graph)?;
     let bodies = db::load_bodies(&conn)?;
@@ -192,13 +235,12 @@ fn run_build(
     Ok(())
 }
 
-fn run_inspect(db_path: &Path) -> Result<()> {
+fn run_inspect(db_path: &Path, tokenizer: TokenizerKind) -> Result<()> {
     if !db_path.exists() {
         bail!("database {} does not exist", db_path.display());
     }
     let conn = Connection::open(db_path)
         .with_context(|| format!("failed to open SQLite DB {}", db_path.display()))?;
-    let tokenizer = DeterministicTokenizer;
     let graph = graph::analyze_db(&conn, &tokenizer)?;
     let stats = &graph.stats;
     println!("total_nodes: {}", stats.total_nodes);
@@ -216,6 +258,36 @@ fn run_inspect(db_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn run_check_citations(db_path: &Path, input_path: &str) -> Result<()> {
+    if !db_path.exists() {
+        bail!("database {} does not exist", db_path.display());
+    }
+    let input = if input_path == "-" {
+        let mut stdin_text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut stdin_text)
+            .context("failed to read citation input from stdin")?;
+        stdin_text
+    } else {
+        fs::read_to_string(input_path)
+            .with_context(|| format!("failed to read citation input {input_path}"))?
+    };
+    let conn = Connection::open(db_path)
+        .with_context(|| format!("failed to open SQLite DB {}", db_path.display()))?;
+    let known_ids = db::load_node_ids(&conn)?;
+    let report = citations::build_citation_report(&input, &known_ids);
+    let mut json = serde_json::to_string_pretty(&report).context("failed to serialize report")?;
+    json.push('\n');
+    print!("{json}");
+    if !report.missing.is_empty() {
+        bail!(
+            "{} cited node ID(s) are missing from database",
+            report.missing.len()
+        );
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
@@ -226,9 +298,11 @@ pub fn run() -> Result<()> {
             store,
             zword,
             jobs,
+            tokenizer,
         } => run_extract(
             &binary,
             &db,
+            tokenizer.into(),
             ExtractionOptions {
                 fixture: fixture.as_deref(),
                 zword: &zword,
@@ -246,11 +320,13 @@ pub fn run() -> Result<()> {
             store,
             zword,
             jobs,
+            tokenizer,
         } => run_build(
             &binary,
             budget,
             &seeds,
             mode.into(),
+            tokenizer.into(),
             &out,
             ExtractionOptions {
                 fixture: fixture.as_deref(),
@@ -259,6 +335,7 @@ pub fn run() -> Result<()> {
                 jobs,
             },
         ),
-        Commands::Inspect { db } => run_inspect(&db),
+        Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),
+        Commands::CheckCitations { db, input } => run_check_citations(&db, &input),
     }
 }

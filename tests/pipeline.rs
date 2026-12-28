@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
-use program2prompt::graph::Graph;
+use program2prompt::citations::CitationReport;
+use program2prompt::graph::{Graph, ToolInfo};
 use program2prompt::plan::Plan;
 use program2prompt::tokenizer::{DeterministicTokenizer, Tokenizer};
 use program2prompt::util::sha256_hex;
@@ -455,6 +457,225 @@ fn map_reduce_fails_with_clear_minimum_budget_when_digest_cannot_fit() {
     assert!(stderr.contains("minimum budget"), "stderr was: {stderr}");
     assert!(stderr.contains("fn:"), "stderr was: {stderr}");
     assert!(!temp.path().join("too-small").exists());
+}
+
+#[test]
+fn tokenizer_option_is_recorded_consistently_and_heuristic_remains_default() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-tokenizer-binary");
+    let fixture = fixture_path("small.json");
+
+    // Default and explicit `heuristic` builds are byte-identical.
+    for (name, extra) in [
+        ("default", Vec::<&str>::new()),
+        ("heuristic", vec!["--tokenizer", "heuristic"]),
+    ] {
+        let mut cmd = Command::new(binary_path());
+        cmd.arg("build")
+            .arg(&input)
+            .arg("--budget")
+            .arg("100000")
+            .arg("--out")
+            .arg(temp.path().join(name))
+            .arg("--fixture")
+            .arg(&fixture)
+            .arg("--jobs")
+            .arg("4");
+        for arg in extra {
+            cmd.arg(arg);
+        }
+        assert_success(&cmd.output().unwrap());
+    }
+    for name in ["graph.json", "plan.json", "prompt-001.md"] {
+        assert_eq!(
+            sha256_hex(&read(&temp.path().join("default").join(name))),
+            sha256_hex(&read(&temp.path().join("heuristic").join(name))),
+            "{name} differs between default and explicit heuristic tokenizer"
+        );
+    }
+
+    // Extract records tokenizer metadata in SQLite `meta`.
+    let db_path = temp.path().join("cl100k.db");
+    let output = Command::new(binary_path())
+        .arg("extract")
+        .arg(&input)
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--fixture")
+        .arg(&fixture)
+        .arg("--tokenizer")
+        .arg("cl100k")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let meta = program2prompt::db::load_meta(&conn).unwrap();
+    assert_eq!(meta.get("tokenizer").map(String::as_str), Some("cl100k"));
+    assert_eq!(
+        meta.get("tokenizer_version").map(String::as_str),
+        Some("0.12.1")
+    );
+
+    for (flag, version) in [("cl100k", "0.12.1"), ("o200k", "0.12.1")] {
+        let out = temp.path().join(flag);
+        let output = Command::new(binary_path())
+            .arg("build")
+            .arg(&input)
+            .arg("--budget")
+            .arg("100000")
+            .arg("--tokenizer")
+            .arg(flag)
+            .arg("--out")
+            .arg(&out)
+            .arg("--fixture")
+            .arg(&fixture)
+            .arg("--jobs")
+            .arg("4")
+            .output()
+            .unwrap();
+        assert_success(&output);
+        let graph: Graph =
+            serde_json::from_str(&fs::read_to_string(out.join("graph.json")).unwrap()).unwrap();
+        let plan: Plan =
+            serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+        let expected = ToolInfo {
+            tokenizer: flag.to_string(),
+            tokenizer_version: version.to_string(),
+            ..graph.tool.clone()
+        };
+        assert_eq!(graph.tool, expected);
+        assert_eq!(plan.tool, expected);
+        let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+        assert!(prompt.contains(&format!("- tokenizer: `{flag}` (`{version}`)")));
+    }
+}
+
+#[test]
+fn check_citations_reports_valid_missing_and_stdin_inputs() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-citations-binary");
+    let db_path = temp.path().join("citations.db");
+    let output = Command::new(binary_path())
+        .arg("extract")
+        .arg(&input)
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--fixture")
+        .arg(&fixture_path("small.json"))
+        .output()
+        .unwrap();
+    assert_success(&output);
+
+    let valid_input = temp.path().join("valid.txt");
+    fs::write(
+        &valid_input,
+        concat!(
+            "Start `fn:0x401100`, then [fn:0x401000]; duplicate fn:0x401000.\n",
+            "(imp:puts), \"str:0x402000\" and glb:0x403000!\n",
+            "Ignore xfn:0x401000 and fn:0x401000zz and imp:puts_hallucinated?\n",
+            "Actually imp:puts_hallucinated is a citation token.\n"
+        ),
+    )
+    .unwrap();
+    let output = Command::new(binary_path())
+        .arg("check-citations")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--input")
+        .arg(&valid_input)
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "hallucinated import should fail citation check"
+    );
+    let report: CitationReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report.valid,
+        vec![
+            "fn:0x401000".to_string(),
+            "fn:0x401100".to_string(),
+            "glb:0x403000".to_string(),
+            "imp:puts".to_string(),
+            "str:0x402000".to_string(),
+        ]
+    );
+    assert_eq!(report.missing, vec!["imp:puts_hallucinated".to_string()]);
+    assert_eq!(
+        report.counts,
+        program2prompt::citations::CitationCounts {
+            valid: 5,
+            missing: 1,
+            total: 6
+        }
+    );
+
+    let all_valid_input = temp.path().join("all-valid.txt");
+    fs::write(
+        &all_valid_input,
+        "`fn:0x401100`, [fn:0x401000]; (imp:puts). \"str:0x402000\" glb:0x403000! fn:0x401000\n",
+    )
+    .unwrap();
+    let output = Command::new(binary_path())
+        .arg("check-citations")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--input")
+        .arg(&all_valid_input)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let report: CitationReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.missing, Vec::<String>::new());
+    assert_eq!(report.counts.valid, 5);
+    assert_eq!(report.counts.total, 5);
+
+    // `--input -` reads stdin and reports no-found input as success.
+    let mut child = Command::new(binary_path())
+        .arg("check-citations")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--input")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"see `fn:0x401200` and fn:0xdeadbeef\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    let report: CitationReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.valid, vec!["fn:0x401200".to_string()]);
+    assert_eq!(report.missing, vec!["fn:0xdeadbeef".to_string()]);
+    assert_eq!(report.counts.total, 2);
+
+    let mut child = Command::new(binary_path())
+        .arg("check-citations")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--input")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"no citations here\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_success(&output);
+    let report: CitationReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report.valid.is_empty());
+    assert!(report.missing.is_empty());
+    assert_eq!(report.counts.total, 0);
 }
 
 #[test]

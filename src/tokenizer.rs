@@ -48,3 +48,78 @@ impl Tokenizer for DeterministicTokenizer {
         tokens
     }
 }
+
+const TIKTOKEN_RS_VERSION: &str = "0.12.1";
+
+/// Selectable tokenizer used by planning, rendering, and metadata.
+///
+/// The OpenAI BPE variants use vocab tables embedded in the pinned
+/// `tiktoken-rs` crate; no network access or external data files are needed at
+/// runtime.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TokenizerKind {
+    #[default]
+    Heuristic,
+    Cl100k,
+    O200k,
+}
+
+impl Tokenizer for TokenizerKind {
+    fn name(&self) -> &'static str {
+        match self {
+            TokenizerKind::Heuristic => DeterministicTokenizer.name(),
+            TokenizerKind::Cl100k => "cl100k",
+            TokenizerKind::O200k => "o200k",
+        }
+    }
+
+    fn version(&self) -> &'static str {
+        match self {
+            TokenizerKind::Heuristic => DeterministicTokenizer.version(),
+            TokenizerKind::Cl100k | TokenizerKind::O200k => TIKTOKEN_RS_VERSION,
+        }
+    }
+
+    fn count_tokens(&self, text: &str) -> usize {
+        match self {
+            TokenizerKind::Heuristic => DeterministicTokenizer.count_tokens(text),
+            TokenizerKind::Cl100k => tiktoken_rs::cl100k_base_singleton()
+                .encode_ordinary(text)
+                .len(),
+            TokenizerKind::O200k => tiktoken_rs::o200k_base_singleton()
+                .encode_ordinary(text)
+                .len(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bpe_tokenizer_names_and_versions_are_pinned() {
+        assert_eq!(TokenizerKind::Heuristic.name(), "p2p-heuristic");
+        assert_eq!(TokenizerKind::Heuristic.version(), "1");
+        assert_eq!(TokenizerKind::Cl100k.name(), "cl100k");
+        assert_eq!(TokenizerKind::Cl100k.version(), "0.12.1");
+        assert_eq!(TokenizerKind::O200k.name(), "o200k");
+        assert_eq!(TokenizerKind::O200k.version(), "0.12.1");
+    }
+
+    #[test]
+    fn bpe_tokenizers_count_deterministically_without_network() {
+        let text = "deterministic binary analysis prompt fn:0x401000\n";
+        for kind in [TokenizerKind::Cl100k, TokenizerKind::O200k] {
+            let first = kind.count_tokens(text);
+            let second = kind.count_tokens(text);
+            assert_eq!(first, second);
+            assert!(first > 0);
+            assert_eq!(kind.count_tokens(""), 0);
+        }
+        assert_eq!(
+            TokenizerKind::Heuristic.count_tokens(text),
+            DeterministicTokenizer.count_tokens(text)
+        );
+    }
+}

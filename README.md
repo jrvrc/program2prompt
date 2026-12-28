@@ -14,8 +14,9 @@ v1 implements: SQLite extraction store (`nodes`, `edges`, `bodies`, `meta`),
 deterministic noise tagging, Tarjan SCC condensation, structural relevance
 scoring, budget planner modes `full` / `slice` / `skeleton` / `map-reduce`
 (plus an automatic selector), deterministic digest fallback for oversized
-function bodies, and canonical
-Handlebars prompt rendering with a top-level trust notice, compact inline JSON
+function bodies, selectable offline tokenizers (`p2p-heuristic` by default,
+plus embedded-vocabulary `cl100k` / `o200k` via pinned `tiktoken-rs`),
+canonical Handlebars prompt rendering with a top-level trust notice, compact inline JSON
 quoting for single-line untrusted symbols/strings/assumptions (including
 strings with only an optional trailing newline), and escaped
 `<untrusted_text>` fences for all bodies and strings with interior newlines. Prompt edges collapse
@@ -43,9 +44,10 @@ summary slots.
 ## CLI
 
 ```text
-program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed entry|<id>]... [--mode auto|full|slice|skeleton|map-reduce] --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
-program2prompt inspect --db <path>
+program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--seed entry|<id>]... [--mode auto|full|slice|skeleton|map-reduce] --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
+program2prompt check-citations --db <path> --input <file|->
 ```
 
 - `extract`: extracts/normalizes into SQLite. Without `--fixture`, invokes the
@@ -71,6 +73,16 @@ program2prompt inspect --db <path>
 - `--jobs <n>` (default `min(available_parallelism, 4)`): bounded worker count
   for per-function `zword callees` extraction. Results are merged by canonical
   node ID, so `--jobs 1` and `--jobs 4` produce byte-identical artifacts.
+- `--tokenizer` (default `heuristic`): `heuristic` selects the pinned
+  `p2p-heuristic` tokenizer (`1`); `cl100k` and `o200k` select embedded BPE
+  vocab tables from `tiktoken-rs` (`0.12.1`) with no runtime network downloads.
+  The tokenizer name/version is recorded in SQLite `meta`, `graph.json` /
+  `plan.json` tool metadata, and prompt headers.
+- `check-citations`: extracts unique canonical IDs (`fn:0x...`, `imp:...`,
+  `str:0x...`, `glb:0x...`) from `--input <file|->` (`-` reads stdin), checks
+  them against the SQLite `nodes` table, prints a sorted JSON report with
+  `valid`, `missing`, and `counts`, and exits non-zero when any cited ID is
+  missing.
 - `inspect`: prints node/noise/SCC/token summary counts for an extraction DB.
 
 Example with a real binary:

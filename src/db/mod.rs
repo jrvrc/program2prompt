@@ -281,6 +281,16 @@ pub fn load_meta(conn: &Connection) -> Result<BTreeMap<String, String>> {
     Ok(meta)
 }
 
+pub fn load_node_ids(conn: &Connection) -> Result<BTreeSet<String>> {
+    let mut stmt = conn.prepare("SELECT id FROM nodes ORDER BY id")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut ids = BTreeSet::new();
+    for row in rows {
+        ids.insert(row?);
+    }
+    Ok(ids)
+}
+
 pub fn load_nodes(conn: &Connection) -> Result<Vec<NodeRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, kind, name, category, address, is_entry, is_export, is_import, \
