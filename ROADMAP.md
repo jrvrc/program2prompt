@@ -58,6 +58,10 @@ byte-identical artifacts across repeated runs.
   `--sig-db` / `libsig` signature-database path into extraction and graph
   classification once signature sets are available in `zword`, recording the
   signature DB hash in metadata and tagging `library` nodes deterministically.
+  Make `--sig-db` strictly user-supplied: do not bundle third-party or
+  system-library signature sets (including copyleft-derived sets whose
+  redistribution is unclear); ship at most a synthetic/self-owned test fixture
+  in the repository.
 
 ## v0.6.0 — Deeper Program Analysis & Pluggable Backends (**planned**)
 
