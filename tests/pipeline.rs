@@ -724,9 +724,9 @@ fn entry_seed_resolves_symbol_rich_and_stripped_callbacks() {
         assert_eq!(plan.resolved_seeds, vec!["fn:0x11f1".to_string()]);
     }
 
-    // Stripped /usr/bin/grep shape: fn:0x7410 -> fn:0x5120 via inferred
+    // Synthetic stripped ELF shape: fn:0x7410 -> fn:0x5120 via inferred
     // entry_callback; `--seed entry` resolves to the app callback target.
-    let stripped_fixture = zword_fixture_path("grep-stripped-entry-normalized.json");
+    let stripped_fixture = zword_fixture_path("stripped-entry-normalized.json");
     let out = temp.path().join("stripped-entry");
     let output = run_build(&input, &stripped_fixture, 500, &["entry"], &out);
     assert_success(&output);
