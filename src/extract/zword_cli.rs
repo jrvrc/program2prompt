@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
 
 use anyhow::{bail, Context, Result};
 use serde::de::DeserializeOwned;
@@ -24,6 +25,14 @@ const CALLEE_PAGE_LIMIT: usize = 128;
 const STRINGS_XREFS_LIMIT: usize = 8;
 const STRINGS_XREFS_MAX_REFERENCES: usize = 128;
 
+/// Default bounded concurrency for per-function `callees` queries.
+pub fn default_jobs() -> usize {
+    thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+        .clamp(1, 4)
+}
+
 /// Extractor backed by the verified `zword` 0.2.6 CLI.
 ///
 /// Every invocation uses an explicit `--store` directory (except `inspect`,
@@ -34,6 +43,7 @@ const STRINGS_XREFS_MAX_REFERENCES: usize = 128;
 pub struct ZwordCliExtractor {
     program: PathBuf,
     store: PathBuf,
+    jobs: usize,
 }
 
 impl Default for ZwordCliExtractor {
@@ -47,7 +57,13 @@ impl ZwordCliExtractor {
         Self {
             program: program.into(),
             store: store.into(),
+            jobs: default_jobs(),
         }
+    }
+
+    pub fn with_jobs(mut self, jobs: usize) -> Self {
+        self.jobs = jobs.max(1);
+        self
     }
 
     pub fn store(&self) -> &Path {
@@ -364,6 +380,64 @@ impl ZwordCliExtractor {
         Ok(rows)
     }
 
+    /// Fetch callees for a sorted list of function addresses using at most
+    /// `self.jobs` concurrent zword processes. Results are keyed and returned
+    /// by sorted address so output never depends on completion order.
+    fn fetch_all_callees(
+        &self,
+        binary_id: &str,
+        addresses: &[u64],
+    ) -> Result<BTreeMap<u64, Vec<CalleeRow>>> {
+        let mut results = BTreeMap::new();
+        if addresses.is_empty() {
+            return Ok(results);
+        }
+        let workers = self.jobs.max(1).min(addresses.len());
+        if workers == 1 {
+            for &address in addresses {
+                results.insert(address, self.fetch_callees(binary_id, address)?);
+            }
+            return Ok(results);
+        }
+
+        let mut errors: BTreeMap<u64, anyhow::Error> = BTreeMap::new();
+        thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for worker in 0..workers {
+                let subset: Vec<u64> = addresses
+                    .iter()
+                    .copied()
+                    .skip(worker)
+                    .step_by(workers)
+                    .collect();
+                let extractor = self;
+                handles.push(scope.spawn(move || {
+                    subset
+                        .into_iter()
+                        .map(|address| (address, extractor.fetch_callees(binary_id, address)))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            for handle in handles {
+                let entries = handle.join().expect("zword callee worker panicked");
+                for (address, result) in entries {
+                    match result {
+                        Ok(rows) => {
+                            results.insert(address, rows);
+                        }
+                        Err(err) => {
+                            errors.insert(address, err);
+                        }
+                    }
+                }
+            }
+        });
+        if let Some((_, err)) = errors.into_iter().next() {
+            return Err(err);
+        }
+        Ok(results)
+    }
+
     fn build_xref_index(&self, binary_id: &str, sweep_id: &str) -> Result<()> {
         let mut cmd = self.command("xref-build");
         cmd.arg(binary_id)
@@ -586,9 +660,15 @@ impl Extractor for ZwordCliExtractor {
             source_ok && strings.contains_key(&edge.to_id)
         });
 
-        for &source_address in sweep_functions.keys() {
+        let function_addresses_order: Vec<u64> = sweep_functions.keys().copied().collect();
+        let callees_by_address = self.fetch_all_callees(&binary_id, &function_addresses_order)?;
+        for &source_address in &function_addresses_order {
             let source_id = format!("fn:0x{source_address:x}");
-            for row in self.fetch_callees(&binary_id, source_address)? {
+            let rows = callees_by_address
+                .get(&source_address)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            for row in rows {
                 if row.import == Some(true) {
                     if let Some(name) = row.name.as_deref().filter(|name| !name.is_empty()) {
                         let target_id = match import_ids_by_name.get(name) {
@@ -816,7 +896,7 @@ fn parse_address(value: AddrValue) -> Result<u64> {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 enum AddrValue {
     Number(u64),
@@ -953,7 +1033,7 @@ struct CalleesOut {
     message: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 struct CalleeRow {
     #[serde(default)]
     address: Option<AddrValue>,
@@ -1223,6 +1303,41 @@ mod tests {
         );
         assert_eq!(canonical_import_id("a b<c>"), "imp:a%20b%3Cc%3E");
         assert_eq!(canonical_import_id("a%20b"), "imp:a%2520b");
+    }
+
+    #[test]
+    fn parallel_callee_fetch_is_ordered_and_deterministic() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("fake-zword");
+        fs::write(
+            &script,
+            "#!/bin/sh\n             addr=\"$3\"\n             sleep 0.01\n             printf '{\"callees\":[{\"address\":\"%s\",\"name\":\"callee_%s\",\"import\":false}],\"next_offset\":null,\"status\":\"complete\"}\\n' \"$addr\" \"$addr\"\n",
+        )
+        .unwrap();
+        let mut permissions = fs::metadata(&script).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script, permissions).unwrap();
+
+        let extractor = ZwordCliExtractor::new(&script, dir.path().join("store")).with_jobs(1);
+        let addresses = [0x30, 0x10, 0x40, 0x20, 0x50];
+        let sequential = extractor
+            .fetch_all_callees("test-binary", &addresses)
+            .unwrap();
+        let parallel = extractor
+            .with_jobs(4)
+            .fetch_all_callees("test-binary", &addresses)
+            .unwrap();
+        assert_eq!(sequential, parallel);
+        assert_eq!(
+            sequential.keys().copied().collect::<Vec<_>>(),
+            vec![0x10, 0x20, 0x30, 0x40, 0x50]
+        );
+        for (address, rows) in &sequential {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].name, Some(format!("callee_0x{address:x}")));
+        }
     }
 
     #[test]

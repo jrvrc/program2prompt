@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use rusqlite::Connection;
 
 use crate::db;
+use crate::extract::zword_cli::default_jobs;
 use crate::extract::{Extractor, FixtureExtractor, ZwordCliExtractor};
 use crate::graph;
 use crate::plan;
@@ -34,6 +35,9 @@ enum Commands {
         /// zword executable verified against the pinned version (0.2.6).
         #[arg(long, default_value = "zword")]
         zword: PathBuf,
+        /// Concurrent zword callees workers (output is identical for any value).
+        #[arg(long, default_value_t = default_jobs())]
+        jobs: usize,
     },
     /// Run extract -> graph -> plan -> render and write deterministic artifacts.
     Build {
@@ -52,6 +56,9 @@ enum Commands {
         /// zword executable verified against the pinned version (0.2.6).
         #[arg(long, default_value = "zword")]
         zword: PathBuf,
+        /// Concurrent zword callees workers (output is identical for any value).
+        #[arg(long, default_value_t = default_jobs())]
+        jobs: usize,
     },
     /// Print summary counts for an extraction DB.
     Inspect {
@@ -60,10 +67,20 @@ enum Commands {
     },
 }
 
-fn extractor_for(fixture: Option<&Path>, zword: &Path, store: &Path) -> Box<dyn Extractor> {
-    match fixture {
+#[derive(Clone, Copy)]
+struct ExtractionOptions<'a> {
+    fixture: Option<&'a Path>,
+    zword: &'a Path,
+    store: &'a Path,
+    jobs: usize,
+}
+
+fn extractor_for(options: ExtractionOptions<'_>) -> Box<dyn Extractor> {
+    match options.fixture {
         Some(path) => Box::new(FixtureExtractor::new(path)),
-        None => Box::new(ZwordCliExtractor::new(zword, store)),
+        None => {
+            Box::new(ZwordCliExtractor::new(options.zword, options.store).with_jobs(options.jobs))
+        }
     }
 }
 
@@ -78,14 +95,11 @@ fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     write_file(path, json.as_bytes())
 }
 
-fn run_extract(
-    binary: &Path,
-    db_path: &Path,
-    fixture: Option<&Path>,
-    zword: &Path,
-    store: &Path,
-) -> Result<()> {
-    let extractor = extractor_for(fixture, zword, store);
+fn run_extract(binary: &Path, db_path: &Path, options: ExtractionOptions<'_>) -> Result<()> {
+    if options.jobs == 0 {
+        bail!("--jobs must be at least 1");
+    }
+    let extractor = extractor_for(options);
     let extraction = extractor.extract(binary)?;
     if db_path.exists() {
         fs::remove_file(db_path)
@@ -118,11 +132,12 @@ fn run_build(
     budget: usize,
     seeds: &[String],
     out_dir: &Path,
-    fixture: Option<&Path>,
-    zword: &Path,
-    store: &Path,
+    options: ExtractionOptions<'_>,
 ) -> Result<()> {
-    let extractor = extractor_for(fixture, zword, store);
+    if options.jobs == 0 {
+        bail!("--jobs must be at least 1");
+    }
+    let extractor = extractor_for(options);
     let extraction = extractor.extract(binary)?;
     let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
     db::write_extraction(&mut conn, &extraction)?;
@@ -184,7 +199,17 @@ pub fn run() -> Result<()> {
             fixture,
             store,
             zword,
-        } => run_extract(&binary, &db, fixture.as_deref(), &zword, &store),
+            jobs,
+        } => run_extract(
+            &binary,
+            &db,
+            ExtractionOptions {
+                fixture: fixture.as_deref(),
+                zword: &zword,
+                store: &store,
+                jobs,
+            },
+        ),
         Commands::Build {
             binary,
             budget,
@@ -193,14 +218,18 @@ pub fn run() -> Result<()> {
             fixture,
             store,
             zword,
+            jobs,
         } => run_build(
             &binary,
             budget,
             &seeds,
             &out,
-            fixture.as_deref(),
-            &zword,
-            &store,
+            ExtractionOptions {
+                fixture: fixture.as_deref(),
+                zword: &zword,
+                store: &store,
+                jobs,
+            },
         ),
         Commands::Inspect { db } => run_inspect(&db),
     }

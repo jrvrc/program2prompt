@@ -23,12 +23,13 @@ fn write_input_binary(dir: &Path, content: &str) -> PathBuf {
     path
 }
 
-fn run_build(
+fn run_build_with_jobs(
     input: &Path,
     fixture: &Path,
     budget: usize,
     seeds: &[&str],
     out_dir: &Path,
+    jobs: usize,
 ) -> Output {
     let mut cmd = Command::new(binary_path());
     cmd.arg("build")
@@ -38,11 +39,23 @@ fn run_build(
         .arg("--out")
         .arg(out_dir)
         .arg("--fixture")
-        .arg(fixture);
+        .arg(fixture)
+        .arg("--jobs")
+        .arg(jobs.to_string());
     for seed in seeds {
         cmd.arg("--seed").arg(seed);
     }
     cmd.output().expect("run program2prompt build")
+}
+
+fn run_build(
+    input: &Path,
+    fixture: &Path,
+    budget: usize,
+    seeds: &[&str],
+    out_dir: &Path,
+) -> Output {
+    run_build_with_jobs(input, fixture, budget, seeds, out_dir, 4)
 }
 
 fn assert_success(output: &Output) {
@@ -94,6 +107,43 @@ fn deterministic_double_run_pipeline_hashes() {
     assert!(!prompt.contains("seeded-a"));
     assert!(!prompt.contains("1970-"));
     assert!(!prompt.contains("2026-"));
+}
+
+#[test]
+fn jobs_one_and_four_are_byte_identical() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-jobs-binary");
+    let fixture = fixture_path("large.json");
+
+    for (dir_name, jobs) in [("jobs-one", 1), ("jobs-four", 4)] {
+        let output = run_build_with_jobs(
+            &input,
+            &fixture,
+            1400,
+            &["fn:0x401000"],
+            &temp.path().join(dir_name),
+            jobs,
+        );
+        assert_success(&output);
+    }
+    for name in ["graph.json", "plan.json", "prompt-001.md"] {
+        assert_eq!(
+            sha256_hex(&read(&temp.path().join("jobs-one").join(name))),
+            sha256_hex(&read(&temp.path().join("jobs-four").join(name))),
+            "{name} differs between --jobs 1 and --jobs 4"
+        );
+    }
+
+    let output = run_build_with_jobs(
+        &input,
+        &fixture,
+        1400,
+        &[],
+        &temp.path().join("jobs-zero"),
+        0,
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--jobs must be at least 1"));
 }
 
 #[test]

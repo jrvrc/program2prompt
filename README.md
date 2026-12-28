@@ -31,8 +31,8 @@ Out of scope for v1: `map_reduce`, Joern integration, and live LLM API calls.
 ## CLI
 
 ```text
-program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed <id>]... --out <dir> [--store <dir>] [--zword <path>] [--fixture <json>]
+program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--seed <id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
 program2prompt inspect --db <path>
 ```
 
@@ -41,6 +41,9 @@ program2prompt inspect --db <path>
   (default `.zword`).
 - `build`: runs extract → graph → plan → render and writes `graph.json`,
   `plan.json`, and `prompt-001.md` into `--out`.
+- `--jobs <n>` (default `min(available_parallelism, 4)`): bounded worker count
+  for per-function `zword callees` extraction. Results are merged by canonical
+  node ID, so `--jobs 1` and `--jobs 4` produce byte-identical artifacts.
 - `inspect`: prints node/noise/SCC/token summary counts for an extraction DB.
 
 Example with a real binary:

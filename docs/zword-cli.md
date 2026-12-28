@@ -86,6 +86,14 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   `string.address: null` for unmapped sections (e.g. `.debug_str`, `.comment`);
   only strings with a mapped virtual address become `str:0x...` nodes.
   `--limit` is 1..=32 and `--max-references` is 1..=128.
+- **No bulk call-graph export**: `zword --help` exposes no bulk
+  call-edge export command. `sweep-page` reports candidates/results without
+  edges; `read` pages one pinned function graph at a time; `xref-build`
+  persists an index but `xref-to`/`xref-from` are per-target/per-function
+  reference queries (and are used for string/data references, not a bulk call
+  graph). The adapter therefore keeps per-function `callees` queries and runs
+  them with bounded concurrency controlled by `--jobs`, collecting results by
+  sorted source address.
 - **Library signatures**: `libsig-build --list --store <store>` returned no
   signature sets in the verified environment, and `libsig-matches` returned
   `status: "not_applied"`. No signature database was applied, so all extracted
