@@ -105,6 +105,11 @@ such as GNU grep.
   Publish prompts or decompiled excerpts from proprietary targets only when
   you have the right to do so; keep proprietary binaries, `.zword/` stores,
   SQLite databases, and generated prompts out of public repositories.
+- **External LLM transmission.** The example workflows can send prompts to
+  third-party APIs. Generated prompts may contain proprietary code, strings,
+  or sensitive data from the target binary. Review prompts before sending them
+  to external services, use a local model or offline flow for confidential
+  targets, and do not send material without authorization.
 - **Current compatibility limits.** `v0.4.0` is verified on x86-64 Linux ELF
   binaries; other formats and architectures depend on pinned `zword 0.2.6`
   support and are not yet covered by repository fixtures or tests. No
@@ -745,4 +750,7 @@ determinism, token-budget, or security considerations. See
 
 ## License
 
-Apache-2.0 — see [`LICENSE`](LICENSE).
+Apache-2.0 — see [`LICENSE`](LICENSE). See
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) for the dependency license
+inventory; release binaries must also include the full license texts and
+notices of bundled dependencies.

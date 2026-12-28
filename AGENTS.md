@@ -23,12 +23,12 @@ Build `program2prompt`: a deterministic pipeline that compiles a binary into a c
    - `full`: filtered app graph fits within `token_budget` → 1 prompt with full edge list + all app bodies.
    - `slice`: exceeds budget and `seeds` provided → 1 prompt expanding deterministic priority/BFS frontier from seeds until budget is full; out-of-budget neighbors become 1-line edge stubs.
    - `skeleton`: exceeds budget, no `seeds` → 1 prompt with entrypoints, exports, categorized imports, key strings, high-level call edges, and bodies of top-ranked hub functions.
-   - (`map_reduce` DAG mode is **out of scope for v1**—keep the `plan.json` schema extensible for it.)
+   - `map-reduce`: deterministic leaf prompts plus a packed reduce prompt for oversized graphs (`src/pack_reduce.rs` validates leaf summaries, schemas, citations, and budgets).
 4. **Renderer** (`src/render/`): Render each plan step deterministically into canonical Markdown prompt(s) using Handlebars.
    - Layout: compact binary metadata header → compact adjacency/edge list → function bodies ordered by `(topological_order, address)`.
    - Deduplicate repeated `zword` header boilerplate while preserving `partial` and `// assumes:` markers.
    - Escape and explicitly fence all binary strings/symbols (`untrusted_text`) to mitigate prompt injection.
-5. **Generate** (`src/llm/` — optional / deferred in v1): Only non-deterministic step. Store outputs keyed by `(prompt_sha256, model, params)`. Validate that any cited `fn:0x...` / `str:0x...` IDs exist in the `nodes` table.
+5. **Verify / Generate** (`src/citations.rs`; external LLM inference stays outside the repo): Only the external LLM step is non-deterministic. `check-citations` validates cited canonical IDs (`fn:0x...`, `imp:...`, `str:0x...`, `glb:0x...`) against the SQLite `nodes` table.
 
 ## Hard Rules — Determinism
 - Always sort nodes, edges, adjacency lists, and serialized arrays by canonical ID / address (`ORDER BY id` in SQL). Never rely on `HashMap`/`HashSet` iteration order (use `BTreeMap`/`BTreeSet` or explicit sorting).
@@ -38,15 +38,18 @@ Build `program2prompt`: a deterministic pipeline that compiles a binary into a c
 ## Hard Rules — Security
 - Treat all strings, symbol names, and metadata read from binaries as untrusted input.
 - Escape delimiters and wrap `untrusted_text` values inside explicit fences before inserting into prompts.
+- Signature databases (`--sig-db`) are strictly user-supplied; never bundle third-party or system-library signature sets, and ship at most a synthetic/self-owned test fixture.
 
-## Planned CLI Surface (v1)
-- `program2prompt extract <binary> --db <path>`
-- `program2prompt build <binary> --budget <tokens> [--seed <id>...] --out <dir>`
-- `program2prompt inspect --db <path>` (summary counts: total, app, library, thunk, SCCs, estimated tokens)
-- `program2prompt check-citations --db <path> --input <text>` (optional later)
+## Implemented CLI Surface (v0.4.0)
+- `program2prompt extract <binary> --db <path> [--fixture <json>] [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k]`
+- `program2prompt build <binary> --budget <tokens> [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--fixture <json>] [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k]`
+- `program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]`
+- `program2prompt check-citations --db <path> --input <text>`
+- `program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget]`
+- `program2prompt diff <left> <right> [--kind auto|graph|plan] [--format text|json] [--exit-code]`
 
 ## Testing & Verification
-- Every change must pass `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test`.
+- Every change must pass `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo test --locked`, and `cargo build --locked --offline`.
 - **Mandatory determinism test:** Run the full `extract → graph → plan → render` pipeline twice on the same fixture binary (and mock/recorded `zword` JSON fixtures for CI) and assert byte-for-byte identical SHA-256 hashes for `graph.json`, `plan.json`, and rendered prompt(s).
 - Keep fixture tests working without requiring `zword` in CI by defining a clean `Extractor` trait with a `ZwordCliExtractor` and a `FixtureExtractor`.
 - Test untrusted-string fencing with adversarial prompt-injection payloads containing closing delimiter tags.
@@ -54,7 +57,7 @@ Build `program2prompt`: a deterministic pipeline that compiles a binary into a c
 
 ## Workflow
 - Work in small, reviewable commits on the current task only.
-- Do not add `map_reduce`, Joern, or LLM API client code in v1 until `full`, `slice`, and `skeleton` pass determinism tests end-to-end.
+- Keep the core compiler deterministic and offline; do not add Joern, network, or LLM API client code to the core. Future milestones follow `ROADMAP.md`.
 - Keep `README.md` and `skills/program2prompt/SKILL.md` accurate to implemented flags, modes, schemas, and workflows only—never document unimplemented features as working.
 - Whenever CLI flags, modes, output schemas, pruning accounting, or safety rules change, update `skills/program2prompt/SKILL.md` and `README.md` in the same commit and cross-check commands against `program2prompt --help`.
 - Whenever `zword` CLI integration or verified upstream behavior changes, update `docs/zword-cli.md` in the same commit.
