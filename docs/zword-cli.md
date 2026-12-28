@@ -100,13 +100,22 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   real zword output where `result.status` is `"complete"` but
   `graph_status` is `"partial"`.
 - **Untrusted text**: zword 0.2.6 JSON contains no `untrusted_text` field. All
-  binary-derived names, symbols, strings, and pseudocode are treated as
-  untrusted by the pipeline (`untrusted = 1` in SQLite) and escaped/fenced by
-  the renderer.
+  binary-derived names, symbols, strings, assumptions, and pseudocode are
+  treated as untrusted by the pipeline (`untrusted = 1` in SQLite). The prompt
+  keeps a top-level security notice, JSON-quotes single-line symbols/strings/
+  assumptions on one line (escaping quotes, backslashes, newlines, control
+  characters, and delimiter markup), and reserves escaped
+  `<untrusted_text kind="body|string" ...>` fences for multiline payloads.
+- **Thunk classification**: real zword 0.2.6 import/PLT thunks carry
+  `/* tail call: thunk; ... */` in their pseudocode (and are usually named
+  `@plt`). Unnamed `.plt` lazy-resolver code emits only `/* tail call */` and
+  is not treated as an import thunk. The renderer collapses one-hop calls
+  through `thunk` nodes to the target import while leaving raw graph/plan
+  edges unchanged, and thunk bodies are excluded from default plans.
 - **`// assumes:` markers**: zword places `// assumes: ...` lines at the start
   of decompiled `pseudocode` (and therefore in sweep TSV bodies). The adapter
   extracts complete marker lines into the structured `assumes` list before
-  storing the remaining body; the renderer emits each as a fenced
+  storing the remaining body; the renderer emits each as an inline JSON-quoted
   `// assumes:` line.
 - **Stripping volatile fields**: Raw zword JSON is deserialized into narrow
   structs and never persisted wholesale. Absolute input paths (`input.path`,

@@ -143,7 +143,8 @@ fn is_thunk(node: &NodeRow, body: Option<&BodyRecord>) -> bool {
         return true;
     }
     if let Some(body) = body {
-        // zword labels PLT/import thunks in its own pseudocode comments.
+        // zword 0.2.6 labels import/PLT thunks with `tail call: thunk`; the
+        // unnamed `.plt` resolver only emits `tail call` and stays app.
         if body.text.contains("tail call: thunk") {
             return true;
         }

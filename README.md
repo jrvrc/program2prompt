@@ -13,7 +13,11 @@ generation step (not part of v1) would be non-deterministic.
 v1 implements: SQLite extraction store (`nodes`, `edges`, `bodies`, `meta`),
 deterministic noise tagging, Tarjan SCC condensation, structural relevance
 scoring, budget planner modes `full` / `slice` / `skeleton`, and canonical
-Handlebars prompt rendering with explicit `untrusted_text` fencing.
+Handlebars prompt rendering with a top-level trust notice, compact inline JSON
+quoting for single-line untrusted symbols/strings/assumptions, and escaped
+`<untrusted_text>` fences for multiline bodies/strings. Prompt edges collapse
+one-hop calls through import thunks while `graph.json`/`plan.json` retain raw
+edges.
 
 `ZwordCliExtractor` integrates the verified `zword` CLI interface recorded in
 [`docs/zword-cli.md`](docs/zword-cli.md). It pins **zword 0.2.6** (commit
