@@ -12,6 +12,7 @@ use crate::diff;
 use crate::extract::zword_cli::default_jobs;
 use crate::extract::{Extractor, FixtureExtractor, ZwordCliExtractor};
 use crate::graph;
+use crate::pack_reduce;
 use crate::plan;
 use crate::render;
 use crate::tokenizer::TokenizerKind;
@@ -175,6 +176,23 @@ enum Commands {
         /// Text file to scan, or `-` to read stdin.
         #[arg(long)]
         input: String,
+    },
+    /// Validate and pack leaf summaries into a map-reduce reduce prompt.
+    PackReduce {
+        #[arg(long)]
+        db: PathBuf,
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long)]
+        summaries: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Record unknown citations in the output instead of failing.
+        #[arg(long = "allow-missing-citations")]
+        allow_missing_citations: bool,
+        /// Fail if the packed prompt exceeds plan.json's token budget.
+        #[arg(long = "strict-budget")]
+        strict_budget: bool,
     },
     /// Compare two graph.json or plan.json artifacts deterministically.
     Diff {
@@ -353,6 +371,44 @@ fn run_check_citations(db_path: &Path, input_path: &str) -> Result<()> {
     Ok(())
 }
 
+fn run_pack_reduce(
+    db_path: &Path,
+    plan_path: &Path,
+    summaries_dir: &Path,
+    out_path: &Path,
+    allow_missing_citations: bool,
+    strict_budget: bool,
+) -> Result<()> {
+    let options = pack_reduce::PackOptions {
+        allow_missing_citations,
+        strict_budget,
+    };
+    let packed = pack_reduce::pack_reduce_prompt(db_path, plan_path, summaries_dir, &options)?;
+    if packed.exceeds_budget {
+        eprintln!(
+            "warning: packed reduce prompt uses {} tokens with {} ({}), exceeding plan budget {}",
+            packed.token_count, packed.tokenizer_name, packed.tokenizer_version, packed.budget
+        );
+    }
+    if !packed.missing_citations.is_empty() {
+        eprintln!(
+            "warning: allowed missing citation(s): {}",
+            packed.missing_citations.join(", ")
+        );
+    }
+    pack_reduce::write_packed_prompt(out_path, &packed)?;
+    println!(
+        "packed reduce prompt tokens={} budget={} tokenizer={} ({}) leaves={} missing_citations={}",
+        packed.token_count,
+        packed.budget,
+        packed.tokenizer_name,
+        packed.tokenizer_version,
+        packed.leaf_count,
+        packed.missing_citations.len()
+    );
+    Ok(())
+}
+
 fn run_diff(
     left: &Path,
     right: &Path,
@@ -429,6 +485,21 @@ pub fn run() -> Result<()> {
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),
         Commands::CheckCitations { db, input } => run_check_citations(&db, &input),
+        Commands::PackReduce {
+            db,
+            plan,
+            summaries,
+            out,
+            allow_missing_citations,
+            strict_budget,
+        } => run_pack_reduce(
+            &db,
+            &plan,
+            &summaries,
+            &out,
+            allow_missing_citations,
+            strict_budget,
+        ),
         Commands::Diff {
             left,
             right,
