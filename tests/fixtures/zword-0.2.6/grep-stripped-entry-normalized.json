@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "zword_version": "0.2.6",
+  "sig_db_sha256": "",
+  "functions": [
+    {
+      "id": "fn:0x5120",
+      "name": "sub_5120",
+      "address": 20768,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t sub_5120(uint32_t argc, char **argv) {\n    puts(\"stripped entry fixture\");\n    return 0;\n}\n",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x7410",
+      "name": "sub_7410",
+      "address": 29712,
+      "entry": true,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t sub_7410(uint64_t rdi, uint64_t rsi, void (*)(void) rdx) {\n    uint64_t v1 = ((rsp + 8) & 0xfffffffffffffff0) - 8;\n    __libc_start_main(sub_5120 /* inferred function start */, rsi, rsp + 8, 0, 0, rdx);\n    return 0;\n}\n",
+      "assumes": []
+    }
+  ],
+  "imports": [
+    {
+      "id": "imp:__libc_start_main",
+      "name": "__libc_start_main",
+      "category": "runtime"
+    },
+    {
+      "id": "imp:puts",
+      "name": "puts",
+      "category": "io"
+    }
+  ],
+  "strings": [
+    {
+      "id": "str:0x8000",
+      "value": "stripped entry fixture\n",
+      "xrefs": ["fn:0x5120"]
+    }
+  ],
+  "globals": [],
+  "edges": [
+    {"from": "fn:0x7410", "to": "imp:__libc_start_main", "kind": "call"},
+    {"from": "fn:0x5120", "to": "imp:puts", "kind": "call"},
+    {"from": "fn:0x5120", "to": "str:0x8000", "kind": "string"}
+  ]
+}

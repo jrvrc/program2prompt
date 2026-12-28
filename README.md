@@ -39,7 +39,7 @@ Out of scope for v1: `map_reduce`, Joern integration, and live LLM API calls.
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed <id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--seed entry|<id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
 program2prompt inspect --db <path>
 ```
 
@@ -48,6 +48,13 @@ program2prompt inspect --db <path>
   (default `.zword`).
 - `build`: runs extract → graph → plan → render and writes `graph.json`,
   `plan.json`, and `prompt-001.md` into `--out`.
+- `--seed entry`: resolves all entrypoints deterministically to app functions:
+  entrypoints with outgoing `entry_callback` edges resolve to their app targets
+  (e.g. `_start` → `main` on both stripped and symbol-rich binaries), otherwise
+  app entrypoints are used directly. A `crt` entrypoint ID may also be passed
+  directly when it resolves through `entry_callback` to an app function.
+  `plan.json` records canonical sorted/deduplicated `requested_seeds` and
+  `resolved_seeds`.
 - `--jobs <n>` (default `min(available_parallelism, 4)`): bounded worker count
   for per-function `zword callees` extraction. Results are merged by canonical
   node ID, so `--jobs 1` and `--jobs 4` produce byte-identical artifacts.

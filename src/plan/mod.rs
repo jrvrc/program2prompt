@@ -63,8 +63,106 @@ pub struct Plan {
     pub budget: usize,
     pub estimated_tokens: usize,
     pub full_app_tokens: usize,
-    pub seeds: Vec<String>,
+    pub requested_seeds: Vec<String>,
+    pub resolved_seeds: Vec<String>,
     pub steps: Vec<PlanStep>,
+}
+
+pub const ENTRY_SEED: &str = "entry";
+
+fn entry_callback_targets(graph: &Graph, source_id: &str) -> Vec<String> {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut targets = BTreeSet::new();
+    for edge in &graph.edges {
+        if edge.kind != "entry_callback" || edge.from_id != source_id {
+            continue;
+        }
+        if nodes_by_id
+            .get(edge.to_id.as_str())
+            .is_some_and(|node| node.kind == "function" && node.noise == "app")
+        {
+            targets.insert(edge.to_id.clone());
+        }
+    }
+    targets.into_iter().collect()
+}
+
+/// Resolve all entrypoints deterministically to app function seeds.
+///
+/// Entrypoints with outgoing `entry_callback` edges (for example `_start` ->
+/// `main`) resolve to their app callback targets; other app entrypoints are
+/// used directly. CRT entrypoints without a resolvable callback are skipped.
+pub fn resolve_entrypoint_seeds(graph: &Graph) -> Vec<String> {
+    let mut resolved = BTreeSet::new();
+    for node in &graph.nodes {
+        if node.kind != "function" || !node.is_entry {
+            continue;
+        }
+        let targets = entry_callback_targets(graph, &node.id);
+        if !targets.is_empty() {
+            resolved.extend(targets);
+        } else if node.noise == "app" {
+            resolved.insert(node.id.clone());
+        }
+    }
+    resolved.into_iter().collect()
+}
+
+fn resolve_requested_seeds(
+    graph: &Graph,
+    nodes_by_id: &BTreeMap<&str, &GraphNode>,
+    seeds: &[String],
+) -> Result<(Vec<String>, Vec<String>)> {
+    let mut requested = BTreeSet::new();
+    let mut resolved = BTreeSet::new();
+    for seed in seeds {
+        requested.insert(seed.clone());
+        if seed == ENTRY_SEED {
+            let entry_seeds = resolve_entrypoint_seeds(graph);
+            if entry_seeds.is_empty() {
+                bail!("seed 'entry' did not resolve to any app function");
+            }
+            resolved.extend(entry_seeds);
+            continue;
+        }
+        let Some(node) = nodes_by_id.get(seed.as_str()) else {
+            bail!("unknown seed node '{seed}'");
+        };
+        if node.kind != "function" {
+            bail!(
+                "seed '{seed}' is not a function (kind={}, noise={})",
+                node.kind,
+                node.noise
+            );
+        }
+        if node.noise == "app" {
+            resolved.insert(seed.clone());
+            continue;
+        }
+        if node.noise == "crt" && node.is_entry {
+            let targets = entry_callback_targets(graph, &node.id);
+            if targets.is_empty() {
+                bail!(
+                    "seed '{seed}' is a crt entrypoint without an entry_callback to an app function"
+                );
+            }
+            resolved.extend(targets);
+            continue;
+        }
+        bail!(
+            "seed '{seed}' is not an app function (kind={}, noise={})",
+            node.kind,
+            node.noise
+        );
+    }
+    Ok((
+        requested.into_iter().collect(),
+        resolved.into_iter().collect(),
+    ))
 }
 
 pub fn build_plan(
@@ -79,29 +177,15 @@ pub fn build_plan(
         .map(|node| (node.id.as_str(), node))
         .collect();
 
-    let mut normalized_seeds = BTreeSet::new();
-    for seed in seeds {
-        let Some(node) = nodes_by_id.get(seed.as_str()) else {
-            bail!("unknown seed node '{seed}'");
-        };
-        if node.kind != "function" || node.noise != "app" {
-            bail!(
-                "seed '{seed}' is not an app function (kind={}, noise={})",
-                node.kind,
-                node.noise
-            );
-        }
-        normalized_seeds.insert(seed.clone());
-    }
-    let normalized_seeds: Vec<String> = normalized_seeds.into_iter().collect();
+    let (requested_seeds, resolved_seeds) = resolve_requested_seeds(graph, &nodes_by_id, seeds)?;
 
     let full_step = make_full_step(graph);
     let full_cost = estimate_plan_step(graph, &full_step, tokenizer);
 
     let (mode, step, estimated_tokens) = if full_cost <= budget {
         ("full", full_step, full_cost)
-    } else if !normalized_seeds.is_empty() {
-        let step = make_slice_step(graph, &normalized_seeds, budget, tokenizer);
+    } else if !resolved_seeds.is_empty() {
+        let step = make_slice_step(graph, &resolved_seeds, budget, tokenizer);
         let estimate = estimate_plan_step(graph, &step, tokenizer);
         ("slice", step, estimate)
     } else {
@@ -118,7 +202,8 @@ pub fn build_plan(
         budget,
         estimated_tokens,
         full_app_tokens: full_cost,
-        seeds: normalized_seeds,
+        requested_seeds,
+        resolved_seeds,
         steps: vec![step],
     })
 }

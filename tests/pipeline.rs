@@ -226,6 +226,70 @@ fn mode_selection_full_slice_skeleton() {
 }
 
 #[test]
+fn entry_seed_resolves_symbol_rich_and_stripped_callbacks() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-entry-resolution-binary");
+
+    // Symbol-rich zword-sample: _start is crt and resolves via entry_callback
+    // to main; `--seed entry` and direct crt seed both resolve to fn:0x11f1.
+    let sample_fixture = zword_fixture_path("sample-normalized.json");
+    for (name, seeds) in [
+        ("sample-entry", vec!["entry"]),
+        ("sample-crt-direct", vec!["fn:0x1080"]),
+    ] {
+        let out = temp.path().join(name);
+        let output = run_build(&input, &sample_fixture, 1000, &seeds, &out);
+        assert_success(&output);
+        let plan: Plan =
+            serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+        assert_eq!(plan.mode, "slice");
+        assert_eq!(plan.requested_seeds, vec![seeds[0].to_string()]);
+        assert_eq!(plan.resolved_seeds, vec!["fn:0x11f1".to_string()]);
+    }
+
+    // Stripped /usr/bin/grep shape: fn:0x7410 -> fn:0x5120 via inferred
+    // entry_callback; `--seed entry` resolves to the app callback target.
+    let stripped_fixture = zword_fixture_path("grep-stripped-entry-normalized.json");
+    let out = temp.path().join("stripped-entry");
+    let output = run_build(&input, &stripped_fixture, 500, &["entry"], &out);
+    assert_success(&output);
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.mode, "slice");
+    assert_eq!(plan.requested_seeds, vec!["entry".to_string()]);
+    assert_eq!(plan.resolved_seeds, vec!["fn:0x5120".to_string()]);
+    assert!(plan.steps[0].node_ids.contains(&"fn:0x5120".to_string()));
+    assert!(!plan.steps[0].node_ids.contains(&"fn:0x7410".to_string()));
+}
+
+#[test]
+fn requested_and_resolved_seeds_are_canonical_deduped() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-seed-canonical-binary");
+    let fixture = zword_fixture_path("sample-normalized.json");
+    let out = temp.path().join("canonical");
+    let output = run_build(
+        &input,
+        &fixture,
+        1000,
+        &["fn:0x11f1", "entry", "fn:0x1080", "entry", "fn:0x11f1"],
+        &out,
+    );
+    assert_success(&output);
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(
+        plan.requested_seeds,
+        vec![
+            "entry".to_string(),
+            "fn:0x1080".to_string(),
+            "fn:0x11f1".to_string()
+        ]
+    );
+    assert_eq!(plan.resolved_seeds, vec!["fn:0x11f1".to_string()]);
+}
+
+#[test]
 fn skeleton_imports_are_categorized_sorted_and_counted() {
     let temp = TempDir::new().unwrap();
     let input = write_input_binary(temp.path(), "synthetic-import-categories-binary");
