@@ -14,8 +14,9 @@ v1 implements: SQLite extraction store (`nodes`, `edges`, `bodies`, `meta`),
 deterministic noise tagging, Tarjan SCC condensation, structural relevance
 scoring, budget planner modes `full` / `slice` / `skeleton`, and canonical
 Handlebars prompt rendering with a top-level trust notice, compact inline JSON
-quoting for single-line untrusted symbols/strings/assumptions, and escaped
-`<untrusted_text>` fences for multiline bodies/strings. Prompt edges collapse
+quoting for single-line untrusted symbols/strings/assumptions (including
+strings with only an optional trailing newline), and escaped
+`<untrusted_text>` fences for all bodies and strings with interior newlines. Prompt edges collapse
 one-hop calls through import thunks while `graph.json`/`plan.json` retain raw
 edges. Entrypoints that pass a resolved callback to `__libc_start_main` gain a
 distinct `entry_callback` planning edge rather than a mislabeled direct call.

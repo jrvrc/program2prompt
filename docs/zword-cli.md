@@ -111,9 +111,11 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   binary-derived names, symbols, strings, assumptions, and pseudocode are
   treated as untrusted by the pipeline (`untrusted = 1` in SQLite). The prompt
   keeps a top-level security notice, JSON-quotes single-line symbols/strings/
-  assumptions on one line (escaping quotes, backslashes, newlines, control
-  characters, and delimiter markup), and reserves escaped
-  `<untrusted_text kind="body|string" ...>` fences for multiline payloads.
+  assumptions on one line (including strings whose only newline is a trailing
+  `\n` or `\r\n`, escaping quotes, backslashes, newlines, control characters,
+  and delimiter markup), and reserves escaped
+  `<untrusted_text kind="body|string" ...>` fences for all bodies and for
+  strings with interior newlines.
 - **CRT startup callback**: zword 0.2.6 decompiles glibc `_start` as
   `__libc_start_main(main /* 0x... */, ...)` on symbol-rich binaries and
   `__libc_start_main(sub_<hex> /* inferred function start */, ...)` on stripped
