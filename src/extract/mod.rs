@@ -154,7 +154,7 @@ struct FixtureEdge {
     kind: String,
 }
 
-fn binary_identity(binary: &Path) -> Result<(String, String)> {
+pub(crate) fn binary_identity(binary: &Path) -> Result<(String, String)> {
     let bytes = fs::read(binary)
         .with_context(|| format!("failed to read binary input {}", binary.display()))?;
     let sha256 = sha256_hex(&bytes);
@@ -167,7 +167,7 @@ fn binary_identity(binary: &Path) -> Result<(String, String)> {
     Ok((sha256, name))
 }
 
-fn validate_id(id: &str, expected_prefix: &str) -> Result<()> {
+pub(crate) fn validate_id(id: &str, expected_prefix: &str) -> Result<()> {
     if !id.starts_with(expected_prefix) {
         bail!("invalid node id '{id}': expected prefix '{expected_prefix}'");
     }
@@ -183,7 +183,7 @@ fn validate_id(id: &str, expected_prefix: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_kind(kind: &str) -> Result<()> {
+pub(crate) fn validate_kind(kind: &str) -> Result<()> {
     if kind.is_empty()
         || kind
             .chars()

@@ -1,0 +1,54 @@
+{
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "function_index": {
+    "candidates_truncated": false,
+    "completeness": {
+      "reasons": [
+        {
+          "reason": "warning",
+          "warning": "control flow has unresolved successors"
+        },
+        {
+          "reason": "warning",
+          "warning": "indirect calls have unresolved targets"
+        },
+        {
+          "bytes": 71,
+          "reason": "unreached_executable_bytes",
+          "why": "no decoded control flow, symbol or table reaches them: padding, inline data, or code reached only indirectly; functions there are not indexed"
+        }
+      ],
+      "state": "incomplete"
+    },
+    "discovery_status": "partial",
+    "functions": 17,
+    "index_id": "b4bdb8bc1ae26ffdfcfe4ee8be780b9956c3da1e12f75c694fc04cd69128cbbf",
+    "named_functions": 14,
+    "names": 41,
+    "not_read": [],
+    "status": "partial",
+    "symbol_tables": "read",
+    "unexplored_bytes": 71
+  },
+  "reference_index": {
+    "completeness": {
+      "reasons": [
+        {
+          "reason": "function_index_partial"
+        }
+      ],
+      "state": "incomplete"
+    },
+    "data_reference_model": "x86-64: RIP-relative and absolute memory operands, lea, and immediates equal to a mapped address when the image base is at or above 0x10000",
+    "decode_limit_reached": false,
+    "functions_scanned": 17,
+    "index_id": "5951e96061c958d90332208fd62f1986c84b8a8de277ce4698faf552cb52a565",
+    "kind": "quick_decode_scan",
+    "references": 29,
+    "row_limit_reached": false,
+    "status": "partial",
+    "unreadable_functions": 0
+  },
+  "status": "ready",
+  "string_index_id": "edbd51e31919cafec821b09b142feb1dcbc6bd169240f31dbb9c3f7b9473cd7a"
+}

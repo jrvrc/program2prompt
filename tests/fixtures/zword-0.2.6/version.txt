@@ -1,0 +1,1 @@
+zword 0.2.6 (commit 9c99967111a8, x86_64-unknown-linux-gnu)

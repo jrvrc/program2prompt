@@ -1,0 +1,176 @@
+{
+  "address_kind": "virtual_address",
+  "architecture": "x86_64",
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "file_offset_base": "binary",
+  "format": "elf",
+  "next_offset": null,
+  "not_read": [
+    "symbol version tables (.gnu.version*)",
+    "dynamic symbols reachable only through PT_DYNAMIC when section headers are absent",
+    "SHN_XINDEX extended section indexes"
+  ],
+  "offset": 0,
+  "status": "complete",
+  "symbols": [
+    {
+      "address": null,
+      "binding": "global",
+      "entry_file_offset": 976,
+      "index": 1,
+      "kind": "function",
+      "name": "__libc_start_main",
+      "name_file_offset": 1150,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16344,
+          "relocation_file_offset": 1432,
+          "relocation_section": ".rela.dyn",
+          "relocation_type": 6
+        }
+      ],
+      "table": "dynsym"
+    },
+    {
+      "address": null,
+      "binding": "weak",
+      "entry_file_offset": 1000,
+      "index": 2,
+      "kind": "none",
+      "name": "_ITM_deregisterTMCloneTable",
+      "name_file_offset": 1223,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16352,
+          "relocation_file_offset": 1456,
+          "relocation_section": ".rela.dyn",
+          "relocation_type": 6
+        }
+      ],
+      "table": "dynsym"
+    },
+    {
+      "address": null,
+      "binding": "global",
+      "entry_file_offset": 1024,
+      "index": 3,
+      "kind": "function",
+      "name": "puts",
+      "name_file_offset": 1145,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16328,
+          "relocation_file_offset": 1552,
+          "relocation_section": ".rela.plt",
+          "relocation_type": 7
+        }
+      ],
+      "table": "dynsym"
+    },
+    {
+      "address": null,
+      "binding": "global",
+      "entry_file_offset": 1048,
+      "index": 4,
+      "kind": "function",
+      "name": "printf",
+      "name_file_offset": 1183,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16336,
+          "relocation_file_offset": 1576,
+          "relocation_section": ".rela.plt",
+          "relocation_type": 7
+        }
+      ],
+      "table": "dynsym"
+    },
+    {
+      "address": null,
+      "binding": "weak",
+      "entry_file_offset": 1072,
+      "index": 5,
+      "kind": "none",
+      "name": "__gmon_start__",
+      "name_file_offset": 1251,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16360,
+          "relocation_file_offset": 1480,
+          "relocation_section": ".rela.dyn",
+          "relocation_type": 6
+        }
+      ],
+      "table": "dynsym"
+    },
+    {
+      "address": null,
+      "binding": "weak",
+      "entry_file_offset": 1096,
+      "index": 6,
+      "kind": "none",
+      "name": "_ITM_registerTMCloneTable",
+      "name_file_offset": 1266,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16368,
+          "relocation_file_offset": 1504,
+          "relocation_section": ".rela.dyn",
+          "relocation_type": 6
+        }
+      ],
+      "table": "dynsym"
+    },
+    {
+      "address": null,
+      "binding": "weak",
+      "entry_file_offset": 1120,
+      "index": 7,
+      "kind": "function",
+      "name": "__cxa_finalize",
+      "name_file_offset": 1168,
+      "role": "import",
+      "size": 0,
+      "slots": [
+        {
+          "address": 16376,
+          "relocation_file_offset": 1528,
+          "relocation_section": ".rela.dyn",
+          "relocation_type": 6
+        }
+      ],
+      "table": "dynsym"
+    }
+  ],
+  "tables": [
+    {
+      "entries": 41,
+      "entry_size": 24,
+      "file_offset": 13600,
+      "state": "present",
+      "table": "symtab"
+    },
+    {
+      "entries": 8,
+      "entry_size": 24,
+      "file_offset": 952,
+      "state": "present",
+      "table": "dynsym"
+    }
+  ],
+  "total": 7,
+  "view": "imports",
+  "warnings": []
+}

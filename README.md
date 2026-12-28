@@ -15,24 +15,38 @@ deterministic noise tagging, Tarjan SCC condensation, structural relevance
 scoring, budget planner modes `full` / `slice` / `skeleton`, and canonical
 Handlebars prompt rendering with explicit `untrusted_text` fencing.
 
-`zword` was not installed in the bootstrap environment, so its CLI flags have
-not been guessed; see [`docs/zword-cli.md`](docs/zword-cli.md). The pipeline can
-be exercised end-to-end with normalized recorded JSON fixtures via `--fixture`.
+`ZwordCliExtractor` integrates the verified `zword` CLI interface recorded in
+[`docs/zword-cli.md`](docs/zword-cli.md). It pins **zword 0.2.6** (commit
+`9c99967111a8`) and drives its sweep, symbol, string-xref, and callee commands
+against a caller-supplied `--store` directory. The normalized extraction can
+also be exercised offline with recorded JSON via `--fixture`, which is what CI
+and unit/integration tests use.
 
 Out of scope for v1: `map_reduce`, Joern integration, and live LLM API calls.
 
 ## CLI
 
 ```text
-program2prompt extract <binary> --db <path> [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed <id>]... --out <dir> [--fixture <json>]
+program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--seed <id>]... --out <dir> [--store <dir>] [--zword <path>] [--fixture <json>]
 program2prompt inspect --db <path>
 ```
 
-- `extract`: extracts/normalizes into SQLite.
+- `extract`: extracts/normalizes into SQLite. Without `--fixture`, invokes the
+  pinned `zword` executable (`--zword`, default `zword`) using `--store`
+  (default `.zword`).
 - `build`: runs extract → graph → plan → render and writes `graph.json`,
   `plan.json`, and `prompt-001.md` into `--out`.
 - `inspect`: prints node/noise/SCC/token summary counts for an extraction DB.
+
+Example with a real binary:
+
+```text
+program2prompt build ./target.bin --budget 100000 --out out --store .zword-run1
+```
+
+Running twice against separate fresh stores produces byte-identical
+`graph.json`, `plan.json`, and `prompt-001.md`.
 
 ## Development
 

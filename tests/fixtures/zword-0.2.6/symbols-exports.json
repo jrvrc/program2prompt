@@ -1,0 +1,35 @@
+{
+  "address_kind": "virtual_address",
+  "architecture": "x86_64",
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "file_offset_base": "binary",
+  "format": "elf",
+  "next_offset": null,
+  "not_read": [
+    "symbol version tables (.gnu.version*)",
+    "dynamic symbols reachable only through PT_DYNAMIC when section headers are absent",
+    "SHN_XINDEX extended section indexes"
+  ],
+  "offset": 0,
+  "status": "complete",
+  "symbols": [],
+  "tables": [
+    {
+      "entries": 41,
+      "entry_size": 24,
+      "file_offset": 13600,
+      "state": "present",
+      "table": "symtab"
+    },
+    {
+      "entries": 8,
+      "entry_size": 24,
+      "file_offset": 952,
+      "state": "present",
+      "table": "dynsym"
+    }
+  ],
+  "total": 0,
+  "view": "exports",
+  "warnings": []
+}

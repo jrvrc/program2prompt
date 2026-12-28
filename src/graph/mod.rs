@@ -139,10 +139,14 @@ fn is_crt_name(name: &str) -> bool {
 
 fn is_thunk(node: &NodeRow, body: Option<&BodyRecord>) -> bool {
     let lower = node.name.to_ascii_lowercase();
-    if lower.contains("thunk") || node.name.starts_with("__imp_") {
+    if lower.contains("thunk") || lower.ends_with("@plt") || node.name.starts_with("__imp_") {
         return true;
     }
     if let Some(body) = body {
+        // zword labels PLT/import thunks in its own pseudocode comments.
+        if body.text.contains("tail call: thunk") {
+            return true;
+        }
         let instructions: Vec<&str> = body
             .text
             .lines()

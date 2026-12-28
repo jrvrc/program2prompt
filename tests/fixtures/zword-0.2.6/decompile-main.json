@@ -1,0 +1,123 @@
+{
+  "address": "0x11f1",
+  "analysis_status": "partial",
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "complete_text": true,
+  "debug_info": {
+    "format": "dwarf",
+    "import": {
+      "imported": {
+        "function_signature": 4,
+        "global": 1
+      },
+      "match": {
+        "result": "same_file"
+      },
+      "partial": false,
+      "problem_count": 0,
+      "provenance": "debug_info",
+      "revision": 1,
+      "sha256": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+      "status": "applied"
+    },
+    "path": "(the binary itself)",
+    "source": "observed: the DWARF sections of the binary itself (identity same_file); nothing is inferred",
+    "state": "loaded"
+  },
+  "decompilation": {
+    "artifact_id": "884a660aaed65b6312fb1b36f1e4ede3f1bfa1d9a2f5302b4426f2ae75995b79",
+    "boundary_confidence": "verified",
+    "cached": true,
+    "confidence": {
+      "abi_assumed_calls": 3,
+      "alias_assumptions": 1,
+      "heuristic_arity_calls": 2,
+      "live_unknown_values": 0,
+      "min": "medium",
+      "prototype_calls": 1,
+      "summary_calls": 0,
+      "unstructured_edges": 0
+    },
+    "coverage": {
+      "blocks": 1,
+      "output_limited": false,
+      "recorded_instructions": 20,
+      "rendered_exact": 17,
+      "rendered_instructions": 20,
+      "rendered_opaque": 0,
+      "rendered_partial": 3,
+      "stack_accesses": 0,
+      "structured_diamonds": 0,
+      "structured_loops": 0
+    },
+    "graph_artifact_id": "21a03680ca66d901911ae10f385ad81c8fdb7202a8b2a360e060ecff3a94b6d3",
+    "ir_status": "partial",
+    "line_count": 12,
+    "ssa_status": "complete",
+    "status": "complete",
+    "unknown_count": 0
+  },
+  "function": {
+    "address": "0x11f1",
+    "confidence": "symbol_table",
+    "end": "0x1235",
+    "evidence": [
+      "unwind_table",
+      "symbol"
+    ],
+    "extent": "declared",
+    "name": "main",
+    "named_by": [
+      "symbol"
+    ],
+    "size": 68
+  },
+  "graph": {
+    "artifact_id": "21a03680ca66d901911ae10f385ad81c8fdb7202a8b2a360e060ecff3a94b6d3",
+    "block_count": 1,
+    "cached": true,
+    "instruction_count": 20,
+    "status": "complete"
+  },
+  "index": {
+    "candidates_truncated": false,
+    "completeness": {
+      "reasons": [
+        {
+          "reason": "warning",
+          "warning": "control flow has unresolved successors"
+        },
+        {
+          "reason": "warning",
+          "warning": "indirect calls have unresolved targets"
+        },
+        {
+          "bytes": 71,
+          "reason": "unreached_executable_bytes",
+          "why": "no decoded control flow, symbol or table reaches them: padding, inline data, or code reached only indirectly; functions there are not indexed"
+        }
+      ],
+      "state": "incomplete"
+    },
+    "discovery_status": "partial",
+    "functions": 17,
+    "index_id": "b4bdb8bc1ae26ffdfcfe4ee8be780b9956c3da1e12f75c694fc04cd69128cbbf",
+    "named_functions": 14,
+    "names": 41,
+    "not_read": [],
+    "status": "partial",
+    "symbol_tables": "read",
+    "unexplored_bytes": 71
+  },
+  "input": {
+    "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+    "imported": false,
+    "path": "input.bin",
+    "path_check": "sampled"
+  },
+  "lines_returned": 12,
+  "next_offset": null,
+  "offset": 0,
+  "pseudocode": "// assumes: sysv_amd64 at 3 calls with inferred arguments; saves of rbp not shown\nuint64_t main(uint32_t rdi, uint64_t rsi) {\n    uint32_t var_14;\n    uint32_t var_4;\n    uint64_t var_20;\n    var_14 = rdi;\n    var_20 = rsi;\n    *(uint32_t*)&counter /* 0x4014 */ = var_14;\n    puts(\"hello zword sample\" /* 0x2015 */);\n    var_4 = helper(var_14) /* arguments inferred */;\n    return rec_a(var_4) /* arguments inferred */;\n}\n",
+  "status": "complete"
+}

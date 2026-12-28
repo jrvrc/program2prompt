@@ -1,60 +1,146 @@
-# zword CLI interface (verification record)
+# zword CLI interface (verified record)
 
-## Bootstrap environment status
+This document records the exact `zword` release and command surface verified
+for `ZwordCliExtractor` on 2026-12-28.
 
-At repository bootstrap on 2026-12-28:
+## Verified tool provenance
 
-- `zword` is **not installed** (`command -v zword` returned no path).
-- `zword --version`, `zword --help`, and all subcommand `--help` output could
-  **not** be inspected.
-- Therefore **no zword command, subcommand, or flag has been verified** and
-  `program2prompt` does not invoke guessed zword flags.
+- Repository: `https://github.com/sai2fast/zword`
+- Release: `v0.2.6`
+- Source commit: `9c99967111a889da95b594ac0f092c4118b0bfb3`
+- Release asset:
+  `zword-v0.2.6-x86_64-unknown-linux-gnu.tar.gz`
+- Asset SHA-256 (matches release `SHA256SUMS`):
+  `4191ebc6cee2c2a2ac8c2f4d3767d8c11aab565e17c660b9229c763c77bc406f`
+- Installed binary SHA-256:
+  `f2b5d7a02ce6f708370f390175ecbb266f22a1bcca066af336fc8bd380915097`
+- `zword --version` output:
 
-## What is implemented without verified flags
+  ```text
+  zword 0.2.6 (commit 9c99967111a8, x86_64-unknown-linux-gnu)
+  ```
 
-- `Extractor` is a trait with two implementations:
-  - `FixtureExtractor`: reads a recorded, normalized JSON fixture and requires
-    no `zword` binary. This is what CI and unit/integration tests use.
-  - `ZwordCliExtractor`: an adapter for a caller-supplied, already-verified
-    argv template. `ZwordCliExtractor::unverified()` (also the CLI default when
-    `--fixture` is omitted) returns an actionable error instead of running
-    `zword` with guessed arguments. It can be constructed with
-    `ZwordCliExtractor::from_verified_args(program, args)` and will append the
-    binary path and parse normalized JSON from stdout.
-- `program2prompt extract` and `program2prompt build` accept `--fixture <json>`
-  for running the deterministic pipeline without `zword`.
+`ZwordCliExtractor` refuses to run against any other version. The verified CLI
+is invoked through a `--zword <path>` program option (default `zword`) and a
+`--store <dir>` option (default `.zword`). The store is caller-supplied and
+created if missing; it is not written inside output directories.
 
-## Required verification before wiring the real CLI
+## Commands used by `ZwordCliExtractor`
 
-Once `zword` is available, run and record verbatim:
+All commands emit JSON on stdout unless noted. Paged commands are followed with
+`--offset` / `next_offset` until `next_offset` is `null`.
 
 ```text
 zword --version
-zword --help
-zword <decompile-or-sweep-command> --help
-zword <callers-callees-xrefs-command> --help
-zword <strings-or-functions-command> --help
+zword import <binary> --store <store>
+zword inspect <binary>
+zword prepare <binary_id> --store <store> --wait --budget-ms 600000
+zword sweep-prepare <binary_id> --store <store>
+zword sweep-run <binary_id> <sweep_id> --store <store> --all --workers 1
+zword sweep-page <binary_id> <sweep_id> --store <store> --offset <n> --limit 128
+zword sweep-export <binary_id> --store <store> --output <new-tsv> --workers 1
+zword symbols <binary_id> --store <store> --view imports|exports|all --offset <n> --limit 128
+zword xref-build <binary_id> <sweep_id> --store <store> --include-data
+zword strings-xrefs <binary_id> --store <store> --offset <n> --limit 8 --max-references 128
+zword callees <binary_id> <0xfunction_address> --store <store> --detail full --offset <n> --limit 128
 ```
 
-Then update this file with:
+### Verified quirks and behavior
 
-1. Exact pinned `zword` version and binary provenance.
-2. Verified subcommands and flags for: function/string extraction,
-   callers/callees/xrefs, decompiled bodies (`--emit-c` or equivalent),
-   complete/partial status, `// assumes:` markers, and library signature
-   matching.
-3. The exact `.zword` store handling and JSON/text output shape, and update the
-   normalization in `ZwordCliExtractor` accordingly.
+- **Binary IDs**: `import` returns a 64-character lowercase hex `binary_id`.
+  Commands that take `<binary_id>` (sweep, xref, symbols, strings-xrefs) reject
+  file paths; always pass the returned ID.
+- **`inspect` rejects `--store`**: `zword inspect <path>` only accepts
+  `--offset`, `--limit`, and `--pe-detail`. It returns `image.entry` as a hex
+  string (or `null` when the image has no entry point, e.g. a shared library).
+- **`prepare`**: Builds the function, reference, and string indexes. A
+  successful response has `status: "ready"` (and may include volatile index
+  IDs). `prepare` must complete before sweeps, xrefs, and string xrefs.
+- **Sweep workflow**: `sweep-prepare` returns `sweep_id`.
+  `sweep-run --all --workers 1` runs all pending candidates and reports progress
+  including `pending`; the adapter repeats the run if `pending > 0`.
+  `sweep-page` returns `entries[]` where each `candidate.address` is a decimal
+  number and each `result` contains `status`, `graph_status`, and
+  `decompilation_status`.
+- **`sweep-export` TSV**: The first line is a headerless 4-column TSV:
+  `address` (hex), `status`, `pseudocode` (base64 of UTF-8 text), and `pins`
+  (JSON with artifact IDs / coverage / line count and volatile timing fields).
+  The destination file must not already exist; the adapter writes into a fresh
+  temporary directory. `--output` may not be reused across runs.
+- **`functions` requires sweep context**: `zword functions` can return
+  `status: "sweep_not_prepared"` when no sweep has been prepared. The adapter
+  uses `sweep-page` as the authoritative function inventory instead.
+- **Symbols**: `symbols --view imports` reports imports with `address: null`
+  and `role: "import"`; `--view exports` reports exported functions and
+  objects; `--view all` includes defined functions/objects from symbol tables.
+  Defined objects (`kind: "object"`, `role` not `"import"`) with an address are
+  normalized to `glb:0x...` nodes; exported function addresses mark functions
+  with `is_export`.
+- **Callees**: `callees ... --detail full` returns both functions (with an
+  `address`) and imports (`"import": true` with a name and no address). Import
+  thunks such as `puts@plt` appear as discovered functions with
+  `named_by: ["import_table"]` and `evidence` containing `"import_thunk"`;
+  their call edges to `imp:puts` are captured from the thunk's own callees.
+- **String xrefs**: `xref-build ... --include-data` must run before
+  `strings-xrefs` to populate `references`. Entries can have
+  `string.address: null` for unmapped sections (e.g. `.debug_str`, `.comment`);
+  only strings with a mapped virtual address become `str:0x...` nodes.
+  `--limit` is 1..=32 and `--max-references` is 1..=128.
+- **Library signatures**: `libsig-build --list --store <store>` returned no
+  signature sets in the verified environment, and `libsig-matches` returned
+  `status: "not_applied"`. No signature database was applied, so all extracted
+  functions have `library: false` and `sig_db_sha256` is empty. `libsig-*`
+  commands are not invoked by the adapter.
 
-## Normalized fixture/adapter JSON schema (v1)
+## Normalization and determinism rules
 
-`FixtureExtractor` and `ZwordCliExtractor` both expect normalized JSON:
+- `complete` / `partial`: The normalized function status is derived from the
+  sweep result's `status`, `graph_status`, and `decompilation_status`; any
+  `partial` or worse component makes the function `partial`. This captures
+  real zword output where `result.status` is `"complete"` but
+  `graph_status` is `"partial"`.
+- **Untrusted text**: zword 0.2.6 JSON contains no `untrusted_text` field. All
+  binary-derived names, symbols, strings, and pseudocode are treated as
+  untrusted by the pipeline (`untrusted = 1` in SQLite) and escaped/fenced by
+  the renderer.
+- **`// assumes:` markers**: zword places `// assumes: ...` lines at the start
+  of decompiled `pseudocode` (and therefore in sweep TSV bodies). The adapter
+  extracts complete marker lines into the structured `assumes` list before
+  storing the remaining body; the renderer emits each as a fenced
+  `// assumes:` line.
+- **Stripping volatile fields**: Raw zword JSON is deserialized into narrow
+  structs and never persisted wholesale. Absolute input paths (`input.path`,
+  `path`, `source`), timing fields (`elapsed_ms`, `prepare_ms`, `sweep_ms`,
+  `export_ms`), and ephemeral IDs (artifact IDs, index IDs, sweep IDs) are
+  never written to SQLite, `graph.json`, `plan.json`, or prompts. The
+  normalized binary hash is computed independently from the input file bytes.
+- **Deterministic iteration**: Nodes, imports, strings, globals, and edges are
+  held in `BTreeMap`/`BTreeSet`/sorted vectors before serialization. The adapter
+  uses fixed page sizes and `--workers 1` to keep zword output stable between
+  runs.
+
+## Recorded fixture inputs
+
+Sanitized outputs captured from the verified `0.2.6` CLI against a tiny local
+x86-64 ELF are stored under `tests/fixtures/zword-0.2.6/`:
+
+- `inspect.json`, `prepare.json`, `sweep-page.json`
+- `symbols-imports.json`, `symbols-exports.json`
+- `callees-main.json`, `strings-xrefs-hello.json`, `decompile-main.json`
+- `sample-normalized.json` (normalized extraction for deterministic pipeline
+  tests)
+- `version.txt`
+
+## Normalized fixture JSON schema (v1)
+
+`FixtureExtractor` consumes the normalized schema written by the adapter's
+extraction stage:
 
 ```json
 {
   "schema_version": 1,
-  "zword_version": "recorded-version",
-  "sig_db_sha256": "hex-or-empty",
+  "zword_version": "0.2.6",
+  "sig_db_sha256": "",
   "functions": [
     {
       "id": "fn:0x401000",
@@ -86,8 +172,3 @@ Then update this file with:
 Edges use canonical IDs. Kinds currently normalized by the pipeline are
 `call`, `string`, `import`, `global`, and `xref` (all are preserved as
 canonical typed edges; `call` edges feed SCC condensation).
-
-`// assumes:` lines found in a function body are normalized into the
-structured `assumes` list. `// zword:` leading boilerplate lines are preserved
-in the body until rendering, where repeated boilerplate is deduplicated once
-per prompt while `partial` status and `// assumes:` markers are preserved.

@@ -1,0 +1,122 @@
+{
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "callees": [
+    {
+      "address": "0x1060",
+      "call_site_count": 1,
+      "call_sites": [
+        "0x1217"
+      ],
+      "confidence": "unwind_table",
+      "end": "0x1070",
+      "evidence": [
+        "unwind_table",
+        "direct_call",
+        "import_thunk"
+      ],
+      "extent": "next_start",
+      "name": "puts@plt",
+      "named_by": [
+        "import_table"
+      ],
+      "size": 16,
+      "via": "call"
+    },
+    {
+      "address": "0x1169",
+      "call_site_count": 1,
+      "call_sites": [
+        "0x122e"
+      ],
+      "confidence": "symbol_table",
+      "end": "0x1194",
+      "evidence": [
+        "unwind_table",
+        "symbol",
+        "direct_call"
+      ],
+      "extent": "declared",
+      "name": "rec_a",
+      "named_by": [
+        "symbol"
+      ],
+      "size": 43,
+      "via": "call"
+    },
+    {
+      "address": "0x11bc",
+      "call_site_count": 1,
+      "call_sites": [
+        "0x1221"
+      ],
+      "confidence": "symbol_table",
+      "end": "0x11f1",
+      "evidence": [
+        "unwind_table",
+        "symbol",
+        "direct_call"
+      ],
+      "extent": "declared",
+      "name": "helper",
+      "named_by": [
+        "symbol"
+      ],
+      "size": 53,
+      "via": "call"
+    }
+  ],
+  "direction": "callees",
+  "input": {
+    "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+    "imported": false,
+    "path": "input.bin",
+    "path_check": "sampled"
+  },
+  "next_offset": null,
+  "offset": 0,
+  "reference_index": {
+    "completeness": {
+      "reasons": [
+        {
+          "reason": "function_index_partial"
+        }
+      ],
+      "state": "incomplete"
+    },
+    "data_reference_model": "x86-64: RIP-relative and absolute memory operands, lea, and immediates equal to a mapped address when the image base is at or above 0x10000",
+    "decode_limit_reached": false,
+    "functions_scanned": 17,
+    "index_id": "5951e96061c958d90332208fd62f1986c84b8a8de277ce4698faf552cb52a565",
+    "kind": "quick_decode_scan",
+    "references": 29,
+    "row_limit_reached": false,
+    "status": "partial",
+    "unreadable_functions": 0
+  },
+  "status": "partial",
+  "subject": {
+    "function": {
+      "address": "0x11f1",
+      "confidence": "symbol_table",
+      "end": "0x1235",
+      "evidence": [
+        "unwind_table",
+        "symbol"
+      ],
+      "extent": "declared",
+      "name": "main",
+      "named_by": [
+        "symbol"
+      ],
+      "size": 68
+    },
+    "name": "main",
+    "targets": [
+      {
+        "address": "0x11f1",
+        "kind": "function"
+      }
+    ]
+  },
+  "total": 3
+}

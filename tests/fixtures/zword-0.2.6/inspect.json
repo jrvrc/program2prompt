@@ -1,0 +1,57 @@
+{
+  "image": {
+    "architecture": "x86_64",
+    "entry": "0x1080",
+    "format": "elf",
+    "segments": [
+      {
+        "address": "0x0",
+        "executable": false,
+        "file_offset": 0,
+        "file_size": 1600,
+        "memory_size": 1600,
+        "name": "LOAD_2",
+        "readable": true,
+        "writable": false
+      },
+      {
+        "address": "0x1000",
+        "executable": true,
+        "file_offset": 4096,
+        "file_size": 581,
+        "memory_size": 581,
+        "name": "LOAD_3",
+        "readable": true,
+        "writable": false
+      },
+      {
+        "address": "0x2000",
+        "executable": false,
+        "file_offset": 8192,
+        "file_size": 472,
+        "memory_size": 472,
+        "name": "LOAD_4",
+        "readable": true,
+        "writable": false
+      },
+      {
+        "address": "0x3db0",
+        "executable": false,
+        "file_offset": 11696,
+        "file_size": 608,
+        "memory_size": 616,
+        "name": "LOAD_5",
+        "readable": true,
+        "writable": true
+      }
+    ]
+  },
+  "kind": "elf",
+  "path": "input.bin",
+  "segments_page": {
+    "next_offset": null,
+    "offset": 0,
+    "total": 4
+  },
+  "size": 17840
+}

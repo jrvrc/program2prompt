@@ -321,7 +321,7 @@ fn extract_and_inspect_summary_counts() {
 }
 
 #[test]
-fn unverified_zword_adapter_fails_clearly() {
+fn missing_zword_binary_fails_clearly() {
     let temp = TempDir::new().unwrap();
     let input = write_input_binary(temp.path(), "synthetic-no-zword-binary");
     let output = Command::new(binary_path())
@@ -329,10 +329,111 @@ fn unverified_zword_adapter_fails_clearly() {
         .arg(&input)
         .arg("--db")
         .arg(temp.path().join("extraction.db"))
+        .arg("--zword")
+        .arg(temp.path().join("no-such-zword"))
+        .arg("--store")
+        .arg(temp.path().join("store"))
         .output()
         .expect("run extract without fixture");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("zword CLI interface was not verified"));
+    assert!(stderr.contains("zword 0.2.6 is required"));
     assert!(stderr.contains("docs/zword-cli.md"));
+}
+
+fn zword_fixture_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("zword-0.2.6")
+        .join(name)
+}
+
+#[test]
+fn recorded_real_world_fixture_pipeline_is_deterministic() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "real-zword-fixture-binary");
+    let fixture = zword_fixture_path("sample-normalized.json");
+
+    for dir_name in ["real-run-a", "real-run-b"] {
+        let output = run_build(&input, &fixture, 100_000, &[], &temp.path().join(dir_name));
+        assert_success(&output);
+    }
+
+    let first = temp.path().join("real-run-a");
+    let second = temp.path().join("real-run-b");
+    for name in ["graph.json", "plan.json", "prompt-001.md"] {
+        assert_eq!(
+            sha256_hex(&read(&first.join(name))),
+            sha256_hex(&read(&second.join(name))),
+            "{name} differs between identical real-fixture runs"
+        );
+    }
+
+    let graph: Graph =
+        serde_json::from_str(&fs::read_to_string(first.join("graph.json")).unwrap()).unwrap();
+    assert_eq!(graph.tool.zword_version, "0.2.6");
+    assert_eq!(graph.stats.functions, 17);
+    assert_eq!(graph.stats.thunk, 3);
+    assert_eq!(graph.stats.data, 33);
+    assert_eq!(graph.stats.edges, 17);
+
+    let main = graph
+        .nodes
+        .iter()
+        .find(|node| node.id == "fn:0x11f1")
+        .expect("main function node");
+    assert_eq!(main.name, "main");
+    assert_eq!(main.status, "complete");
+    assert!(!main.is_entry);
+    assert!(graph
+        .nodes
+        .iter()
+        .any(|node| node.id == "fn:0x1080" && node.is_entry));
+
+    // Real zword graph-partial functions are normalized to partial status.
+    let rec_a = graph
+        .nodes
+        .iter()
+        .find(|node| node.id == "fn:0x1169")
+        .unwrap();
+    assert_eq!(rec_a.status, "complete");
+    let init = graph
+        .nodes
+        .iter()
+        .find(|node| node.id == "fn:0x1000")
+        .unwrap();
+    assert_eq!(init.status, "partial");
+    assert!(graph.sccs.iter().any(|scc| {
+        scc.cyclic
+            && scc.members.contains(&"fn:0x1169".to_string())
+            && scc.members.contains(&"fn:0x1194".to_string())
+    }));
+
+    // Import thunks and import call edges are retained.
+    for (from, to, kind) in [
+        ("fn:0x11f1", "fn:0x1060", "call"),
+        ("fn:0x1060", "imp:puts", "call"),
+        ("fn:0x11f1", "str:0x2015", "string"),
+    ] {
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|edge| edge.from_id == from && edge.to_id == to && edge.kind == kind),
+            "missing edge {from} -> {to} ({kind})"
+        );
+    }
+
+    let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("zword_version: `0.2.6`"));
+    assert!(prompt.contains("[status: partial]"));
+    assert!(prompt.contains("[partial]"));
+    assert!(prompt.contains("- // assumes: <untrusted_text kind=\"assume\""));
+    assert!(prompt.contains("sysv_amd64 at 1 call with inferred arguments"));
+    assert!(prompt.contains("<untrusted_text kind=\"body\""));
+    assert_eq!(
+        count_occurrences(&prompt, "<untrusted_text kind=\""),
+        count_occurrences(&prompt, "</untrusted_text>")
+    );
 }

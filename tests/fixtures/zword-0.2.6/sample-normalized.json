@@ -1,0 +1,454 @@
+{
+  "schema_version": 1,
+  "zword_version": "0.2.6",
+  "sig_db_sha256": "",
+  "functions": [
+    {
+      "id": "fn:0x1000",
+      "name": "_init",
+      "address": 4096,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t _init() {\n    extern uint64_t g_3fe8;\n    uint64_t v1 = g_3fe8;\n    if (v1 == 0) return v1; /* on one path rax holds only what __gmon_start__ left there */\n    __gmon_start__();\n    return; /* rax holds only what __gmon_start__ left there */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments"
+      ]
+    },
+    {
+      "id": "fn:0x1020",
+      "name": "sub_1020",
+      "address": 4128,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t sub_1020() {\n    uint64_t local_8;\n    extern uint64_t g_3fb8;\n    local_8 = g_3fb8;\n    return import_3fc0(/* unknown arguments */); /* tail call */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; the result is what a function called last, whose code was not followed to every return, left in rax; a floating-point result in xmm0 would not be shown"
+      ]
+    },
+    {
+      "id": "fn:0x1030",
+      "name": "sub_1030",
+      "address": 4144,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t sub_1030() {\n    uint64_t local_8;\n    uint64_t local_10;\n    extern uint64_t g_3fb8;\n    local_8 = 0;\n    local_10 = g_3fb8;\n    return import_3fc0(/* unknown arguments */); /* tail call */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; the result is what a function called last, whose code was not followed to every return, left in rax; a floating-point result in xmm0 would not be shown"
+      ]
+    },
+    {
+      "id": "fn:0x1040",
+      "name": "sub_1040",
+      "address": 4160,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t sub_1040() {\n    uint64_t local_8;\n    uint64_t local_10;\n    extern uint64_t g_3fb8;\n    local_8 = 1;\n    local_10 = g_3fb8;\n    return import_3fc0(/* unknown arguments */); /* tail call */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; the result is what a function called last, whose code was not followed to every return, left in rax; a floating-point result in xmm0 would not be shown"
+      ]
+    },
+    {
+      "id": "fn:0x1050",
+      "name": "__cxa_finalize@plt",
+      "address": 4176,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "// name: __cxa_finalize\nvoid sub_1050(void *rdi) {\n    __cxa_finalize(rdi); return; /* tail call: thunk; every register, floating-point included, passes through unchanged */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments"
+      ]
+    },
+    {
+      "id": "fn:0x1060",
+      "name": "puts@plt",
+      "address": 4192,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "// name: puts\nuint64_t puts_plt(const char *rdi) {\n    return puts(rdi); /* tail call: thunk; every register, floating-point included, passes through unchanged */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments"
+      ]
+    },
+    {
+      "id": "fn:0x1070",
+      "name": "printf@plt",
+      "address": 4208,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "// name: printf\nuint64_t printf_plt(const char *rdi) {\n    return printf(rdi) /* arguments inferred */; /* tail call: thunk; every register, floating-point included, passes through unchanged */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments"
+      ]
+    },
+    {
+      "id": "fn:0x1080",
+      "name": "_start",
+      "address": 4224,
+      "entry": true,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t _start(uint64_t rdi, uint64_t rsi, void (*)(void) rdx) {\n    uint64_t v1 = ((rsp + 8) & 0xfffffffffffffff0) - 8;\n    uint64_t v2 = *(uint64_t*)rsp;\n    *(uint64_t*)v1 = rax;\n    *(uint64_t*)(((rsp + 8) & 0xfffffffffffffff0) - 0x10) = v1;\n    __libc_start_main(main /* 0x11f1 */, v2, rsp + 8, 0, 0, rdx /* , more arguments unknown */);\n    __x86_system_halt();\n    return (uint64_t)&__TMC_END__ /* 0x4010 */;\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; rax is only stored on the stack as the function received it"
+      ]
+    },
+    {
+      "id": "fn:0x10b0",
+      "name": "deregister_tm_clones",
+      "address": 4272,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t deregister_tm_clones() {\n    return (uint64_t)&__TMC_END__ /* 0x4010 */;\n}",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x10e0",
+      "name": "register_tm_clones",
+      "address": 4320,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "partial",
+      "body": "uint64_t register_tm_clones() {\n    return 0;\n}",
+      "assumes": []
+    },
+    {
+      "id": "fn:0x1120",
+      "name": "__do_global_dtors_aux",
+      "address": 4384,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "uint64_t __do_global_dtors_aux() {\n    extern uint8_t __TMC_END__ /* 0x4010 */;\n    extern uint64_t g_3ff8;\n    if (__TMC_END__ != 0) return;\n    if (g_3ff8 != 0) __cxa_finalize(*(uint64_t*)&__dso_handle /* 0x4008 */);\n    uint64_t v1 = deregister_tm_clones(/* unknown arguments */);\n    __TMC_END__ = 1;\n    return v1;\n}",
+      "assumes": [
+        "sysv_amd64 at 2 calls with inferred arguments; saves of rbp not shown"
+      ]
+    },
+    {
+      "id": "fn:0x1160",
+      "name": "frame_dummy",
+      "address": 4448,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "uint64_t frame_dummy() {\n    return register_tm_clones(/* unknown arguments */); /* tail call: thunk; every register, floating-point included, passes through unchanged */\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments"
+      ]
+    },
+    {
+      "id": "fn:0x1169",
+      "name": "rec_a",
+      "address": 4457,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "uint64_t rec_a(uint32_t rdi) {\n    uint32_t var_4;\n    var_4 = rdi;\n    if ((int32_t)var_4 <= 0) return 0;\n    return rec_b(var_4 - 1) /* arguments inferred */;\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; saves of rbp not shown"
+      ]
+    },
+    {
+      "id": "fn:0x1194",
+      "name": "rec_b",
+      "address": 4500,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "uint64_t rec_b(uint32_t rdi) {\n    uint32_t var_4;\n    var_4 = rdi;\n    if ((int32_t)var_4 <= 0) return 1;\n    return rec_a(var_4) /* arguments inferred */;\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; saves of rbp not shown"
+      ]
+    },
+    {
+      "id": "fn:0x11bc",
+      "name": "helper",
+      "address": 4540,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "uint64_t helper(uint32_t rdi) {\n    uint32_t var_4;\n    var_4 = rdi;\n    printf(\"helper value=%d\\n\" /* 0x2004 */, (uint64_t)var_4);\n    return var_4 + *(uint32_t*)&counter /* 0x4014 */;\n}",
+      "assumes": [
+        "sysv_amd64 at 1 call with inferred arguments; saves of rbp not shown"
+      ]
+    },
+    {
+      "id": "fn:0x11f1",
+      "name": "main",
+      "address": 4593,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "uint64_t main(uint32_t rdi, uint64_t rsi) {\n    uint32_t var_14;\n    uint32_t var_4;\n    uint64_t var_20;\n    var_14 = rdi;\n    var_20 = rsi;\n    *(uint32_t*)&counter /* 0x4014 */ = var_14;\n    puts(\"hello zword sample\" /* 0x2015 */);\n    var_4 = helper(var_14) /* arguments inferred */;\n    return rec_a(var_4) /* arguments inferred */;\n}",
+      "assumes": [
+        "sysv_amd64 at 3 calls with inferred arguments; saves of rbp not shown"
+      ]
+    },
+    {
+      "id": "fn:0x1238",
+      "name": "_fini",
+      "address": 4664,
+      "entry": false,
+      "export": false,
+      "library": false,
+      "status": "complete",
+      "body": "void _fini() {\n}",
+      "assumes": []
+    }
+  ],
+  "imports": [
+    {
+      "id": "imp:_ITM_deregisterTMCloneTable",
+      "name": "_ITM_deregisterTMCloneTable",
+      "category": ""
+    },
+    {
+      "id": "imp:_ITM_registerTMCloneTable",
+      "name": "_ITM_registerTMCloneTable",
+      "category": ""
+    },
+    {
+      "id": "imp:__cxa_finalize",
+      "name": "__cxa_finalize",
+      "category": ""
+    },
+    {
+      "id": "imp:__gmon_start__",
+      "name": "__gmon_start__",
+      "category": ""
+    },
+    {
+      "id": "imp:__libc_start_main",
+      "name": "__libc_start_main",
+      "category": ""
+    },
+    {
+      "id": "imp:printf",
+      "name": "printf",
+      "category": ""
+    },
+    {
+      "id": "imp:puts",
+      "name": "puts",
+      "category": ""
+    }
+  ],
+  "strings": [
+    {
+      "id": "str:0x1091",
+      "value": "PTE1"
+    },
+    {
+      "id": "str:0x112b",
+      "value": "u+UH"
+    },
+    {
+      "id": "str:0x2004",
+      "value": "helper value=%d\n"
+    },
+    {
+      "id": "str:0x2015",
+      "value": "hello zword sample"
+    },
+    {
+      "id": "str:0x20c7",
+      "value": "9*3$\""
+    },
+    {
+      "id": "str:0x374",
+      "value": "/lib64/ld-linux-x86-64.so.2"
+    },
+    {
+      "id": "str:0x479",
+      "value": "puts"
+    },
+    {
+      "id": "str:0x47e",
+      "value": "__libc_start_main"
+    },
+    {
+      "id": "str:0x490",
+      "value": "__cxa_finalize"
+    },
+    {
+      "id": "str:0x49f",
+      "value": "printf"
+    },
+    {
+      "id": "str:0x4a6",
+      "value": "libc.so.6"
+    },
+    {
+      "id": "str:0x4b0",
+      "value": "GLIBC_2.2.5"
+    },
+    {
+      "id": "str:0x4bc",
+      "value": "GLIBC_2.34"
+    },
+    {
+      "id": "str:0x4c7",
+      "value": "_ITM_deregisterTMCloneTable"
+    },
+    {
+      "id": "str:0x4e3",
+      "value": "__gmon_start__"
+    },
+    {
+      "id": "str:0x4f2",
+      "value": "_ITM_registerTMCloneTable"
+    }
+  ],
+  "globals": [
+    {
+      "id": "glb:0x2000",
+      "name": "_IO_stdin_used"
+    },
+    {
+      "id": "glb:0x2180",
+      "name": "__FRAME_END__"
+    },
+    {
+      "id": "glb:0x21b8",
+      "name": "__abi_tag"
+    },
+    {
+      "id": "glb:0x3db0",
+      "name": "__frame_dummy_init_array_entry"
+    },
+    {
+      "id": "glb:0x3db8",
+      "name": "__do_global_dtors_aux_fini_array_entry"
+    },
+    {
+      "id": "glb:0x3dc0",
+      "name": "_DYNAMIC"
+    },
+    {
+      "id": "glb:0x3fb0",
+      "name": "_GLOBAL_OFFSET_TABLE_"
+    },
+    {
+      "id": "glb:0x4008",
+      "name": "__dso_handle"
+    },
+    {
+      "id": "glb:0x4010",
+      "name": "__TMC_END__"
+    },
+    {
+      "id": "glb:0x4014",
+      "name": "counter"
+    }
+  ],
+  "edges": [
+    {
+      "from": "fn:0x1030",
+      "to": "fn:0x1020",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1040",
+      "to": "fn:0x1020",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1050",
+      "to": "imp:__cxa_finalize",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1060",
+      "to": "imp:puts",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1070",
+      "to": "imp:printf",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1080",
+      "to": "imp:__libc_start_main",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1120",
+      "to": "fn:0x1050",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1120",
+      "to": "fn:0x10b0",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1160",
+      "to": "fn:0x10e0",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1169",
+      "to": "fn:0x1194",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1194",
+      "to": "fn:0x1169",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x11bc",
+      "to": "fn:0x1070",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x11bc",
+      "to": "str:0x2004",
+      "kind": "string"
+    },
+    {
+      "from": "fn:0x11f1",
+      "to": "fn:0x1060",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x11f1",
+      "to": "fn:0x1169",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x11f1",
+      "to": "fn:0x11bc",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x11f1",
+      "to": "str:0x2015",
+      "kind": "string"
+    }
+  ]
+}

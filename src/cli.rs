@@ -28,6 +28,12 @@ enum Commands {
         db: PathBuf,
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Directory for the pinned zword store (ignored with --fixture).
+        #[arg(long, default_value = ".zword")]
+        store: PathBuf,
+        /// zword executable verified against the pinned version (0.2.6).
+        #[arg(long, default_value = "zword")]
+        zword: PathBuf,
     },
     /// Run extract -> graph -> plan -> render and write deterministic artifacts.
     Build {
@@ -40,6 +46,12 @@ enum Commands {
         out: PathBuf,
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Directory for the pinned zword store (ignored with --fixture).
+        #[arg(long, default_value = ".zword")]
+        store: PathBuf,
+        /// zword executable verified against the pinned version (0.2.6).
+        #[arg(long, default_value = "zword")]
+        zword: PathBuf,
     },
     /// Print summary counts for an extraction DB.
     Inspect {
@@ -48,10 +60,10 @@ enum Commands {
     },
 }
 
-fn extractor_for(fixture: Option<&Path>) -> Box<dyn Extractor> {
+fn extractor_for(fixture: Option<&Path>, zword: &Path, store: &Path) -> Box<dyn Extractor> {
     match fixture {
         Some(path) => Box::new(FixtureExtractor::new(path)),
-        None => Box::new(ZwordCliExtractor::unverified()),
+        None => Box::new(ZwordCliExtractor::new(zword, store)),
     }
 }
 
@@ -66,8 +78,14 @@ fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     write_file(path, json.as_bytes())
 }
 
-fn run_extract(binary: &Path, db_path: &Path, fixture: Option<&Path>) -> Result<()> {
-    let extractor = extractor_for(fixture);
+fn run_extract(
+    binary: &Path,
+    db_path: &Path,
+    fixture: Option<&Path>,
+    zword: &Path,
+    store: &Path,
+) -> Result<()> {
+    let extractor = extractor_for(fixture, zword, store);
     let extraction = extractor.extract(binary)?;
     if db_path.exists() {
         fs::remove_file(db_path)
@@ -101,8 +119,10 @@ fn run_build(
     seeds: &[String],
     out_dir: &Path,
     fixture: Option<&Path>,
+    zword: &Path,
+    store: &Path,
 ) -> Result<()> {
-    let extractor = extractor_for(fixture);
+    let extractor = extractor_for(fixture, zword, store);
     let extraction = extractor.extract(binary)?;
     let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
     db::write_extraction(&mut conn, &extraction)?;
@@ -162,14 +182,26 @@ pub fn run() -> Result<()> {
             binary,
             db,
             fixture,
-        } => run_extract(&binary, &db, fixture.as_deref()),
+            store,
+            zword,
+        } => run_extract(&binary, &db, fixture.as_deref(), &zword, &store),
         Commands::Build {
             binary,
             budget,
             seeds,
             out,
             fixture,
-        } => run_build(&binary, budget, &seeds, &out, fixture.as_deref()),
+            store,
+            zword,
+        } => run_build(
+            &binary,
+            budget,
+            &seeds,
+            &out,
+            fixture.as_deref(),
+            &zword,
+            &store,
+        ),
         Commands::Inspect { db } => run_inspect(&db),
     }
 }

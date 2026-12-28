@@ -1,0 +1,67 @@
+{
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "next_offset": null,
+  "offset": 0,
+  "reference_index": {
+    "index": {
+      "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+      "coverage": {
+        "budget_limited": false,
+        "candidate_count": 17,
+        "data_references": 22,
+        "discovery_status": "partial",
+        "graphs_indexed": 17,
+        "indirect_sites": 11,
+        "instructions_indexed": 157,
+        "missing_graphs": 0,
+        "partial_graphs": 10,
+        "pending_candidates": 0,
+        "references": 46,
+        "unexplored_bytes": 71,
+        "unreadable_graphs": 0,
+        "unresolved_direct_sites": 0
+      },
+      "index_id": "225e5678e7976bff79579b9f7443a468e53de74071638cdec063ed96c6d36a99",
+      "schema_version": 4,
+      "status": "partial",
+      "sweep_id": "9d91430afda0f403922840a7cbd0a3b995d4dc65fe631a3103e1d2b83df63a68"
+    },
+    "state": "ready"
+  },
+  "status": "partial",
+  "string_index_id": "edbd51e31919cafec821b09b142feb1dcbc6bd169240f31dbb9c3f7b9473cd7a",
+  "strings": [
+    {
+      "reference_total": 1,
+      "references": [
+        {
+          "bytes": "488d05010e0000",
+          "function_address": 4593,
+          "function_name": "main",
+          "graph_artifact_id": "21a03680ca66d901911ae10f385ad81c8fdb7202a8b2a360e060ecff3a94b6d3",
+          "kind": "data_address",
+          "size": 7,
+          "source": 4621
+        }
+      ],
+      "references_next_offset": null,
+      "references_state": "found",
+      "string": {
+        "address": 8213,
+        "byte_length": 18,
+        "chars": 18,
+        "confidence": "high",
+        "encoding": "ascii",
+        "evidence": "terminated_read_only_data",
+        "file_offset": 8213,
+        "nul_terminated": true,
+        "ordinal": 14,
+        "section": ".rodata",
+        "segment": null,
+        "text": "hello zword sample",
+        "text_truncated": false
+      }
+    }
+  ],
+  "total": 1
+}

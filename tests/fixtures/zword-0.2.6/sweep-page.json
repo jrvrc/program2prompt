@@ -1,0 +1,585 @@
+{
+  "binary_id": "b4808214af5ee12d9cf6b3939cef4d350cef41930cbd04aeb62330c183a5376e",
+  "entries": [
+    {
+      "candidate": {
+        "address": 4096,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": null,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "entry": "init",
+            "kind": "elf_lifecycle",
+            "relative_relocation": false,
+            "slot": null
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4123,
+          "source": "next_function_start"
+        },
+        "name": "_init"
+      },
+      "result": {
+        "address": 4096,
+        "assumptions": 1,
+        "decompilation_artifact_id": "489855b0aafea3b6579debbae63895dd251e80024ae26c2a0cad56376ac513b2",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "56eebd6cae7e5a845585d0daa0d24b1f56ce0cb4f96932043a8089b00ce985b4",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4128,
+        "confidence": "unwind_table",
+        "evidence": [
+          {
+            "kind": "unwind_table"
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4140,
+          "source": "next_function_start"
+        }
+      },
+      "result": {
+        "address": 4128,
+        "assumptions": 1,
+        "decompilation_artifact_id": "2b7e666071ccd958e55327e2c0b89e3121329edb4a23cb1dc0c08db71f9b9031",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "52242b3dfed235f7582d6c1fad154e37ef7ed175ff5cc7b2acd23754e021dfa6",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4144,
+        "confidence": "speculative",
+        "evidence": [
+          {
+            "kind": "prologue_pattern"
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4158,
+          "source": "next_function_start"
+        }
+      },
+      "result": {
+        "address": 4144,
+        "assumptions": 1,
+        "decompilation_artifact_id": "233b3490e3b54e9cad4ffd4e32d9f68f2145ea5d5b9e1e7e8f7e76c64238c07d",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "4bd89fe40e5e73c706e4c06d1e06a8d840ae8cf69f17de8e689e5337965e25bd",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4160,
+        "confidence": "speculative",
+        "evidence": [
+          {
+            "kind": "prologue_pattern"
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4174,
+          "source": "next_function_start"
+        }
+      },
+      "result": {
+        "address": 4160,
+        "assumptions": 1,
+        "decompilation_artifact_id": "ce963ed8f857d1d9a4f296bb6b3761f99f3a941991b2d2d20eb0ab1bba2d4130",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "b191ebf80f6038121df6d6e31e6b9058c7d001c71ff2b1743b942aa529aad1f8",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4176,
+        "confidence": "unwind_table",
+        "evidence": [
+          {
+            "kind": "unwind_table"
+          },
+          {
+            "got_slot": 16376,
+            "got_slot_file_offset": 12280,
+            "kind": "elf_plt_stub",
+            "name_file_offset": 1168,
+            "relocation_file_offset": 1528,
+            "stub_file_offset": 4176,
+            "symbol_file_offset": 1120
+          },
+          {
+            "kind": "direct_call",
+            "source": 4418
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4186,
+          "source": "next_function_start"
+        },
+        "name": "__cxa_finalize@plt"
+      },
+      "result": {
+        "address": 4176,
+        "assumptions": 1,
+        "decompilation_artifact_id": "23f74578e577d01251bfcd2e42cb8043b500e8ad98ac029c59ae9c972c33acf9",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "cdf22a140c26c3ba4411f677b508a2fde9840e6bcd0b550248a238d33e2bf440",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4192,
+        "confidence": "unwind_table",
+        "evidence": [
+          {
+            "kind": "unwind_table"
+          },
+          {
+            "got_slot": 16328,
+            "got_slot_file_offset": 12232,
+            "kind": "elf_plt_stub",
+            "name_file_offset": 1145,
+            "relocation_file_offset": 1552,
+            "stub_file_offset": 4192,
+            "symbol_file_offset": 1024
+          },
+          {
+            "kind": "direct_call",
+            "source": 4631
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4202,
+          "source": "next_function_start"
+        },
+        "name": "puts@plt"
+      },
+      "result": {
+        "address": 4192,
+        "assumptions": 1,
+        "decompilation_artifact_id": "a3d486ed5c327e47a642e6c630b2ca13070ffb700033e503e071b09f270c7525",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "a0c405c37d3532fa4d779c5317840bd7b50f3b34014108c4fc867d90517529c3",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4208,
+        "confidence": "inferred",
+        "evidence": [
+          {
+            "got_slot": 16336,
+            "got_slot_file_offset": 12240,
+            "kind": "elf_plt_stub",
+            "name_file_offset": 1183,
+            "relocation_file_offset": 1576,
+            "stub_file_offset": 4208,
+            "symbol_file_offset": 1048
+          },
+          {
+            "kind": "direct_call",
+            "source": 4575
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4218,
+          "source": "next_function_start"
+        },
+        "name": "printf@plt"
+      },
+      "result": {
+        "address": 4208,
+        "assumptions": 1,
+        "decompilation_artifact_id": "71a73767970876940799d0193dfd8b6b8b7acecf10c05e7e1f490e2ef8e38e93",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "83bc45b2810dbf76bda4c75c4cddf1e11d312adb7f065e1dac162ea17523f243",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4224,
+        "confidence": "image_entry",
+        "evidence": [
+          {
+            "kind": "image_entry"
+          },
+          {
+            "declared_size": 38,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "unwind_table"
+          }
+        ],
+        "extent": {
+          "confidence": "verified",
+          "end": 4262,
+          "source": "symbol_size"
+        },
+        "name": "_start"
+      },
+      "result": {
+        "address": 4224,
+        "assumptions": 1,
+        "decompilation_artifact_id": "1a2a4473372d6a566bb0223a5ef442f3b5dfbce07da3a5f6360561d0553167d5",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "a12d10c47ce5bc4c7bbcdca38bc17419c2420a90e35a54eb74c6c529d594e543",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4272,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": null,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "direct_call",
+            "source": 4423
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4313,
+          "source": "next_function_start"
+        },
+        "name": "deregister_tm_clones"
+      },
+      "result": {
+        "address": 4272,
+        "assumptions": 0,
+        "decompilation_artifact_id": "5ffa29797d70142f571155bc6fdc33ac93dd9975dd1afdfa8414290fe3c6ccd5",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "356cec99f3e65f477dc22e0742b4dc54624ac270dafbad4a64624b6253574a19",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4320,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": null,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "elf_lifecycle_tail_jump",
+            "source": 4452,
+            "thunk": 4448
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4377,
+          "source": "next_function_start"
+        },
+        "name": "register_tm_clones"
+      },
+      "result": {
+        "address": 4320,
+        "assumptions": 0,
+        "decompilation_artifact_id": "06663d68fe6e54cbe1c995c28c09950edadc37f3e3842f4ce605a35d1cd52717",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "2aa8e0454aff8301d2e9341a3a5f34ff464a44d7e3ea309e74021990abd4eb56",
+        "graph_status": "partial",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4384,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": null,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "entry": "fini_array",
+            "kind": "elf_lifecycle",
+            "relative_relocation": true,
+            "slot": 15800
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4441,
+          "source": "next_function_start"
+        },
+        "name": "__do_global_dtors_aux"
+      },
+      "result": {
+        "address": 4384,
+        "assumptions": 3,
+        "decompilation_artifact_id": "ecc9c678903769fe81aa863fd522aae23f079a3779b57f85ab9a7ba046bed772",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "5e20095c075c224e93c38d14cbcbc7ee661f5c1b704e6b7699121c8a97cee898",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4448,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": null,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "entry": "init_array",
+            "kind": "elf_lifecycle",
+            "relative_relocation": true,
+            "slot": 15792
+          }
+        ],
+        "extent": {
+          "confidence": "inferred",
+          "end": 4457,
+          "source": "next_function_start"
+        },
+        "name": "frame_dummy"
+      },
+      "result": {
+        "address": 4448,
+        "assumptions": 1,
+        "decompilation_artifact_id": "3d676d55b791adfbe4aa026f9d94544f82ff59f08bf48b62713fcaea15756dad",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "26af6119ad077fe89dbe2f5802513f80199c2f32877b0314e364480501f746a4",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4457,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": 43,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "unwind_table"
+          },
+          {
+            "kind": "direct_call",
+            "source": 4654
+          }
+        ],
+        "extent": {
+          "confidence": "verified",
+          "end": 4500,
+          "source": "symbol_size"
+        },
+        "name": "rec_a"
+      },
+      "result": {
+        "address": 4457,
+        "assumptions": 2,
+        "decompilation_artifact_id": "baa75e47e795feb5bd24f2d09850ed552d160cc9054e227afbec7dcc265a8279",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "6f15c84f2a80ba9c496ed5ed98b07fa9cd4d0824c16ee016dcda36abefecaa0f",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4500,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": 40,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "unwind_table"
+          },
+          {
+            "kind": "direct_call",
+            "source": 4493
+          }
+        ],
+        "extent": {
+          "confidence": "verified",
+          "end": 4540,
+          "source": "symbol_size"
+        },
+        "name": "rec_b"
+      },
+      "result": {
+        "address": 4500,
+        "assumptions": 2,
+        "decompilation_artifact_id": "f60c7e948968170303bb2ea1b1850cc0a5a35efe402d9cd6c81a3de54353f8bc",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "22575c5cbdc9d197a8455b9304e5049935fae34665c63724895555f318e7a495",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4540,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": 53,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "unwind_table"
+          },
+          {
+            "kind": "direct_call",
+            "source": 4641
+          }
+        ],
+        "extent": {
+          "confidence": "verified",
+          "end": 4593,
+          "source": "symbol_size"
+        },
+        "name": "helper"
+      },
+      "result": {
+        "address": 4540,
+        "assumptions": 2,
+        "decompilation_artifact_id": "b758b4630d24ffada09d7d65f637dabda62e702af3e20f5171fb953fc9219ebc",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "599fd7b09a8f8b7bb36c8d0c34cbfb6bad14ff22febf5ed217035fb77ab71225",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4593,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": 68,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "kind": "unwind_table"
+          }
+        ],
+        "extent": {
+          "confidence": "verified",
+          "end": 4661,
+          "source": "symbol_size"
+        },
+        "name": "main"
+      },
+      "result": {
+        "address": 4593,
+        "assumptions": 4,
+        "decompilation_artifact_id": "884a660aaed65b6312fb1b36f1e4ede3f1bfa1d9a2f5302b4426f2ae75995b79",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "21a03680ca66d901911ae10f385ad81c8fdb7202a8b2a360e060ecff3a94b6d3",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    },
+    {
+      "candidate": {
+        "address": 4664,
+        "confidence": "symbol_table",
+        "evidence": [
+          {
+            "declared_size": null,
+            "dynamic": false,
+            "kind": "elf_symbol"
+          },
+          {
+            "entry": "fini",
+            "kind": "elf_lifecycle",
+            "relative_relocation": false,
+            "slot": null
+          }
+        ],
+        "extent": {
+          "confidence": "unknown",
+          "end": 4677,
+          "source": "decoded_run"
+        },
+        "name": "_fini"
+      },
+      "result": {
+        "address": 4664,
+        "assumptions": 0,
+        "decompilation_artifact_id": "fd2c57637308e35d514f969026862d86f01a21a50bae4d435514126dfacec64c",
+        "decompilation_status": "complete",
+        "error": null,
+        "graph_artifact_id": "652420234a27704f4c831f20284deae843800d6188fae2bbff29dd76ff3a4e41",
+        "graph_status": "complete",
+        "status": "complete"
+      }
+    }
+  ],
+  "next_offset": null,
+  "offset": 0,
+  "sweep_id": "9d91430afda0f403922840a7cbd0a3b995d4dc65fe631a3103e1d2b83df63a68"
+}
