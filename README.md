@@ -105,6 +105,24 @@ cargo install --path .
 The release binary is `target/release/program2prompt` (or
 `~/.cargo/bin/program2prompt` after `cargo install`).
 
+### Agent Skill (`SKILL.md`)
+
+An Agent Skill is included at
+[`skills/program2prompt/SKILL.md`](skills/program2prompt/SKILL.md), covering
+safe static-analysis workflow, mode selection, pruning accounting, citation
+verification, and known limitations for AI coding agents.
+
+Install it with the [`skills`](https://skills.sh) CLI for OpenCode, Claude
+Code, Codex, Cursor, and other agent harnesses:
+
+```bash
+npx skills add jrvrc/program2prompt
+```
+
+Or copy `skills/program2prompt/` manually into your agent's skills directory
+(for example `.opencode/skills/`, `.claude/skills/`, or `.agents/skills/`,
+depending on the harness).
+
 ## Real-World Quickstart & LLM Workflows
 
 `program2prompt` is deliberately **offline and deterministic through prompt
