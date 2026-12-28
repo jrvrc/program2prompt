@@ -113,6 +113,12 @@ enum Commands {
         /// Slice expansion direction: forward, backward, or both.
         #[arg(long, value_enum, default_value_t = DirectionArg::Forward)]
         direction: DirectionArg,
+        /// Prioritize functions on paths to imports in this category (repeatable).
+        #[arg(long = "focus-category")]
+        focus_categories: Vec<String>,
+        /// Prioritize functions on paths to this sink node ID (repeatable).
+        #[arg(long = "sink")]
+        sinks: Vec<String>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -337,6 +343,8 @@ pub fn run() -> Result<()> {
             seeds,
             mode,
             direction,
+            focus_categories,
+            sinks,
             out,
             fixture,
             store,
@@ -358,6 +366,8 @@ pub fn run() -> Result<()> {
             &plan::PlanOptions {
                 mode: mode.into(),
                 direction: direction.into(),
+                focus_categories,
+                sinks,
             },
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),

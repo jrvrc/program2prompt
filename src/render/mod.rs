@@ -10,7 +10,7 @@ use crate::plan::{Plan, PlanEdge, PlanStep};
 use crate::tokenizer::Tokenizer;
 use crate::util::sha256_hex;
 
-pub const PROMPT_TEMPLATE_VERSION: &str = "4";
+pub const PROMPT_TEMPLATE_VERSION: &str = "5";
 pub const PROMPT_TEMPLATE: &str = include_str!("prompt.hbs");
 
 pub fn prompt_template_sha256() -> String {
@@ -169,6 +169,7 @@ struct PromptCtx {
     mode: String,
     budget: usize,
     estimated_tokens: usize,
+    pruning_summary: String,
     step_id: String,
     title: String,
     has_deduped_headers: bool,
@@ -605,6 +606,15 @@ fn build_step_context(
     }
 
     let leaf_slots: Vec<String> = step.leaf_step_ids.clone();
+    let mut pruning_summary = plan.pruning.summary_line();
+    if !plan.focus_categories.is_empty() || !plan.sinks.is_empty() {
+        pruning_summary.push_str(&format!(
+            "; focus categories={} requested_sinks={} matched_sinks={}",
+            plan.focus_categories.len(),
+            plan.sinks.len(),
+            plan.pruning.matched_sinks.len(),
+        ));
+    }
 
     Ok(PromptCtx {
         binary_sha256: plan.binary.sha256.clone(),
@@ -618,6 +628,7 @@ fn build_step_context(
         mode: plan.mode.clone(),
         budget: plan.budget,
         estimated_tokens: step.estimated_tokens,
+        pruning_summary,
         step_id: step.step_id.clone(),
         title: step.title.clone(),
         has_deduped_headers: !deduped_headers.is_empty(),

@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "zword_version": "recorded-focus-0.1.0",
+  "sig_db_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "functions": [
+    {
+      "id": "fn:0x1000",
+      "name": "_start",
+      "address": 4096,
+      "entry": true,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nvoid _start(void) { __libc_start_main(main, 0, 0); }\n"
+    },
+    {
+      "id": "fn:0x1100",
+      "name": "main",
+      "address": 4352,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint main(void) { return mid(); }\n"
+    },
+    {
+      "id": "fn:0x1200",
+      "name": "mid",
+      "address": 4608,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint mid(void) { return leaf(); }\n"
+    },
+    {
+      "id": "fn:0x1300",
+      "name": "leaf",
+      "address": 4864,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint leaf(void) { return execve(); }\n"
+    },
+    {
+      "id": "fn:0x1400",
+      "name": "hub",
+      "address": 5120,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint hub(void) { return printf(\"hub\"); }\n"
+    },
+    {
+      "id": "fn:0x2000",
+      "name": "caller_0",
+      "address": 8192,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_0(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2001",
+      "name": "caller_1",
+      "address": 8193,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_1(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2002",
+      "name": "caller_2",
+      "address": 8194,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_2(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2003",
+      "name": "caller_3",
+      "address": 8195,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_3(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2004",
+      "name": "caller_4",
+      "address": 8196,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_4(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2005",
+      "name": "caller_5",
+      "address": 8197,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_5(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2006",
+      "name": "caller_6",
+      "address": 8198,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_6(void) { return hub(); }\n"
+    },
+    {
+      "id": "fn:0x2007",
+      "name": "caller_7",
+      "address": 8199,
+      "entry": false,
+      "export": false,
+      "status": "complete",
+      "body": "// zword: focus fixture\nint caller_7(void) { return hub(); }\n"
+    }
+  ],
+  "imports": [
+    {
+      "id": "imp:execve",
+      "name": "execve"
+    },
+    {
+      "id": "imp:printf",
+      "name": "printf"
+    }
+  ],
+  "strings": [],
+  "globals": [],
+  "edges": [
+    {
+      "from": "fn:0x1000",
+      "to": "fn:0x1100",
+      "kind": "entry_callback"
+    },
+    {
+      "from": "fn:0x1100",
+      "to": "fn:0x1200",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1200",
+      "to": "fn:0x1300",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1300",
+      "to": "imp:execve",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x1400",
+      "to": "imp:printf",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2000",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2001",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2002",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2003",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2004",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2005",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2006",
+      "to": "fn:0x1400",
+      "kind": "call"
+    },
+    {
+      "from": "fn:0x2007",
+      "to": "fn:0x1400",
+      "kind": "call"
+    }
+  ]
+}

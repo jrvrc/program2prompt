@@ -374,7 +374,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
     let plan: Plan =
         serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan.mode, "map-reduce");
-    assert_eq!(plan.tool.prompt_template_version, "4");
+    assert_eq!(plan.tool.prompt_template_version, "5");
     assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
     assert!(plan.steps.len() > 2);
     assert_eq!(plan.steps.last().unwrap().step_id, "reduce");
@@ -407,7 +407,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
             "{file_name} actual {actual_tokens} > budget {}",
             plan.budget
         );
-        assert!(prompt.contains("prompt_template: `4`"));
+        assert!(prompt.contains("prompt_template: `5`"));
         assert!(prompt.contains(&plan.tool.prompt_template_sha256));
     }
     assert_acyclic_steps(&plan);
@@ -1195,7 +1195,7 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
 
     let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("zword_version: `0.2.6`"));
-    assert!(prompt.contains("prompt_template: `4`"));
+    assert!(prompt.contains("prompt_template: `5`"));
     assert!(prompt.contains("[status: partial]"));
     assert!(!prompt.contains("[partial]"));
     assert!(!prompt.contains("[status: partial] [partial]"));
@@ -1329,4 +1329,129 @@ fn sink_and_string_seeds_slice_backward_through_thunks_and_reject_unreferenced()
     );
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown seed node"));
+}
+
+#[test]
+fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-focus-binary");
+    let fixture = fixture_path("focus.json");
+
+    let unfocused_out = temp.path().join("unfocused");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        560,
+        &["--mode", "skeleton"],
+        &unfocused_out,
+    );
+    assert_success(&output);
+    let unfocused: Plan =
+        serde_json::from_str(&fs::read_to_string(unfocused_out.join("plan.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        unfocused.steps[0].hub_node_ids.first(),
+        Some(&"fn:0x1400".to_string())
+    );
+
+    let focused_out = temp.path().join("focused");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        560,
+        &["--mode", "skeleton", "--focus-category", "process"],
+        &focused_out,
+    );
+    assert_success(&output);
+    let focused: Plan =
+        serde_json::from_str(&fs::read_to_string(focused_out.join("plan.json")).unwrap()).unwrap();
+    assert!(focused.steps[0]
+        .hub_node_ids
+        .contains(&"fn:0x1300".to_string()));
+    assert!(!focused.steps[0]
+        .hub_node_ids
+        .contains(&"fn:0x1400".to_string()));
+    assert_eq!(focused.focus_categories, vec!["process".to_string()]);
+    assert_eq!(
+        focused.pruning.matched_sinks,
+        vec!["imp:execve".to_string()]
+    );
+    assert_eq!(focused.pruning.focus_category_matches.len(), 1);
+    assert_eq!(
+        focused.pruning.focus_category_matches[0].matched_sink_ids,
+        vec!["imp:execve".to_string()]
+    );
+    assert_eq!(focused.pruning.matching_sink_xrefs_total, 1);
+    assert_eq!(focused.pruning.matching_sink_xrefs_included, 1);
+    assert_eq!(focused.pruning.matching_sink_xrefs_omitted, 0);
+    assert!(focused.steps[0]
+        .edges
+        .iter()
+        .any(|edge| edge.from_id == "fn:0x1300" && edge.to_id == "imp:execve"));
+
+    for plan in [&unfocused, &focused] {
+        let pruning = &plan.pruning;
+        assert_eq!(
+            pruning.full + pruning.digest + pruning.stub + pruning.omitted,
+            pruning.total_app_functions
+        );
+        assert_eq!(
+            pruning.edges_included + pruning.edges_stubbed + pruning.edges_omitted,
+            pruning.total_edges
+        );
+        assert_eq!(
+            pruning.matching_sink_xrefs_included + pruning.matching_sink_xrefs_omitted,
+            pruning.matching_sink_xrefs_total
+        );
+    }
+
+    let prompt = fs::read_to_string(focused_out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("prompt_template: `5`"));
+    assert!(prompt.contains(&format!(
+        "- pruning: {}; focus categories=1 requested_sinks=0 matched_sinks=1",
+        focused.pruning.summary_line()
+    )));
+    assert!(prompt.contains("## Edges"));
+    assert!(prompt.contains("- `fn:0x1300` -> `imp:execve` (call)"));
+
+    let sink_out = temp.path().join("sink");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        560,
+        &["--mode", "skeleton", "--sink", "imp:execve"],
+        &sink_out,
+    );
+    assert_success(&output);
+    let sink_plan: Plan =
+        serde_json::from_str(&fs::read_to_string(sink_out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(sink_plan.sinks, vec!["imp:execve".to_string()]);
+    assert_eq!(
+        sink_plan.pruning.matched_sinks,
+        vec!["imp:execve".to_string()]
+    );
+    assert!(sink_plan.steps[0]
+        .hub_node_ids
+        .contains(&"fn:0x1300".to_string()));
+
+    let unknown_category = run_build_with_extra_args(
+        &input,
+        &fixture,
+        560,
+        &["--mode", "skeleton", "--focus-category", "not_a_category"],
+        &temp.path().join("bad-category"),
+    );
+    assert!(!unknown_category.status.success());
+    assert!(String::from_utf8_lossy(&unknown_category.stderr)
+        .contains("unknown focus category 'not_a_category'"));
+
+    let unknown_sink = run_build_with_extra_args(
+        &input,
+        &fixture,
+        560,
+        &["--mode", "skeleton", "--sink", "imp:no_such_sink"],
+        &temp.path().join("bad-sink"),
+    );
+    assert!(!unknown_sink.status.success());
+    assert!(String::from_utf8_lossy(&unknown_sink.stderr).contains("unknown sink node"));
 }
