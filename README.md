@@ -1,7 +1,7 @@
 # program2prompt
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/tools/install)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/tools/install)
 [![zword 0.2.6](https://img.shields.io/badge/zword-0.2.6-purple.svg)](https://github.com/sai2fast/zword)
 [![CI](https://github.com/jrvrc/program2prompt/actions/workflows/ci.yml/badge.svg)](https://github.com/jrvrc/program2prompt/actions/workflows/ci.yml)
 
@@ -124,8 +124,9 @@ such as GNU grep.
 
 ### Prerequisites
 
-- **Rust 1.85+** (the pinned `tiktoken-rs` 0.12.1 dependency requires Rust 1.85;
-  this repository uses Rust edition 2021).
+- **Rust 1.88+** (the locked dependency graph includes transitive crates that
+  require Rust 1.88, while the pinned `tiktoken-rs` 0.12.1 baseline requires
+  Rust 1.85; this repository uses Rust edition 2021).
 - **zword 0.2.6** pinned by `program2prompt` for real binary extraction:
   [`https://github.com/sai2fast/zword`](https://github.com/sai2fast/zword).
   `program2prompt` verifies the exact version and rejects other versions.
