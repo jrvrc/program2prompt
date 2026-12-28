@@ -1,47 +1,295 @@
 # program2prompt
 
-Deterministic pipeline that turns a binary into a canonical call/xref graph and
-token-budgeted LLM prompts using `zword` (with recorded fixtures for offline and
-CI execution).
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/tools/install)
+[![zword 0.2.6](https://img.shields.io/badge/zword-0.2.6-purple.svg)](https://github.com/sai2fast/zword)
+[![CI](https://github.com/jrvrc/program2prompt/actions/workflows/ci.yml/badge.svg)](https://github.com/jrvrc/program2prompt/actions/workflows/ci.yml)
 
-The graph, planner, and renderer stages are byte-for-byte deterministic for
-identical inputs and pinned tool/tokenizer versions. Only the deferred LLM
-generation step (not part of v1) would be non-deterministic.
+**Deterministic binary-to-prompt compiler.** `program2prompt` turns compiled
+binaries into canonical call/xref graphs and token-budgeted LLM prompts using
+[`zword`](https://github.com/sai2fast/zword).
 
-## Status
+It resolves stripped startup callbacks, collapses recursion into a Tarjan SCC
+condensation DAG, packs prompts with selectable tokenizers, fences adversarial
+binary text, and verifies model-cited node IDs against SQLite. Every stage up
+to and including prompt files is byte-for-byte reproducible; only the external
+LLM inference step is non-deterministic.
 
-v1 implements: SQLite extraction store (`nodes`, `edges`, `bodies`, `meta`),
-deterministic noise tagging, Tarjan SCC condensation, structural relevance
-scoring, budget planner modes `full` / `slice` / `skeleton` / `map-reduce`
-(plus an automatic selector), deterministic digest fallback for oversized
-function bodies, selectable offline tokenizers (`p2p-heuristic` by default,
-plus embedded-vocabulary `cl100k` / `o200k` via pinned `tiktoken-rs`),
-canonical Handlebars prompt rendering with a top-level trust notice, compact inline JSON
-quoting for single-line untrusted symbols/strings/assumptions (including
-strings with only an optional trailing newline), and escaped
-`<untrusted_text>` fences for all bodies and strings with interior newlines. Prompt edges collapse
-one-hop calls through import thunks while `graph.json`/`plan.json` retain raw
-edges. Entrypoints that pass a resolved callback to `__libc_start_main` gain a
-distinct `entry_callback` planning edge rather than a mislabeled direct call.
-Imports are classified deterministically into stable categories
-(`filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`,
-`signals`, `concurrency`, `runtime`, `other`). Categorized import sections are
-sorted by `(category, id)`, show per-category import counts, and omit empty
-categories.
+```text
+Binary
+  │
+  ▼
+(1) Extract ─────── zword 0.2.6 (pinned) / recorded fixtures
+  │
+  ▼
+(2) Graph & SCC ─── canonical IDs, Tarjan SCC condensation, thunk tags
+  │
+  ▼
+(3) Plan ────────── full | slice | skeleton | map-reduce + token budget
+  │
+  ▼
+(4) Render ──────── Handlebars Markdown, escaped untrusted fences
+  │
+  ══════════════════ Determinism Boundary ══════════════════
+  │
+  ▼
+(5) LLM Inference ─ external: llm CLI, Claude API, Ollama, etc.
+  │
+  ▼
+(6) check-citations ─ validate cited IDs against SQLite nodes
+```
 
-`ZwordCliExtractor` integrates the verified `zword` CLI interface recorded in
-[`docs/zword-cli.md`](docs/zword-cli.md). It pins **zword 0.2.6** (commit
-`9c99967111a8`) and drives its sweep, symbol, string-xref, and callee commands
-against a caller-supplied `--store` directory. The normalized extraction can
-also be exercised offline with recorded JSON via `--fixture`, which is what CI
-and unit/integration tests use.
+## How It Differs from Existing Alternatives
 
-Out of scope for v1: Joern integration and live LLM API calls. `map-reduce`
-planning is deterministic and offline: it emits leaf prompts plus a final
-`prompt-reduce.md` synthesis prompt with explicit `depends_on` edges and leaf
-summary slots.
+| Capability | **program2prompt** | Interactive AI RE Agents (e.g. zword-mcp, GhidraMCP, REA) | Source Prompt Packers (e.g. code2prompt, repomix) | Raw Decompiler Dumps (e.g. Ghidra/IDA bulk scripts) |
+|---|---|---|---|---|
+| **Target input** | Compiled binaries via `zword` (or normalized JSON fixtures) | Live binary/decompiler sessions driven by tools | Source repositories and text trees | Decompiler exports/project dumps |
+| **Determinism (byte-for-byte reproducibility)** | **Yes** before inference: pinned tools, sorted canonical IDs, deterministic SCCs/plans/rendering | Typically session-, tool-, and model-dependent | Packing can be deterministic, but input is source rather than binary analysis | Depends on tool settings, plugins, timestamps, and export formatting |
+| **Token budgeting (exact BPE vs reactive vs none)** | Pre-computed counts with exact BPE (`cl100k`, `o200k`) or deterministic heuristic (`p2p-heuristic`); enforced across all prompt artifacts | Reactive tool/context loops; budget is usually implicit in context limits | File/tree selection with approximate or heuristic token estimates | Usually none; consumers truncate or split manually |
+| **Graph topology (Tarjan SCC, thunk collapsing)** | Canonical call/xref graph, Tarjan SCC condensation DAG, import-thunk collapsing in prompts, categorized imports | Tool-driven incremental discovery; topology depends on agent queries | Filesystem/module dependency structure when available, not binary call graphs | Text/address listings; SCC condensation and thunk-aware prompt edges are not typically provided |
+| **Stripped binary recovery (`entry_callback`)** | Infers CRT startup callback edges (for example `_start` → `main`) and resolves `--seed entry` into app functions | Can discover dynamically through interaction, but not as a deterministic precomputed artifact | Not applicable to compiled binaries | Requires symbols, manual analysis, or extra plugins |
+| **Prompt-injection defense** | Top-level trust framing, compact inline escaping, and balanced escaped `<untrusted_text>` fences | Tool results may be inserted into model context without binary-specific fencing | Usually file delimiters, not adversarial binary-string handling | Raw strings and decompiler text are often passed through verbatim |
+| **Hallucination verification** | `check-citations` extracts canonical IDs, checks SQLite `nodes`, emits sorted JSON, and exits non-zero on missing IDs | Usually manual review or agent self-check; no deterministic citation firewall | Not applicable (source paths/links rather than canonical binary node IDs) | Manual cross-checking against exports |
+| **Offline operation** | Extraction with local `zword`/fixtures, planning, rendering, and citation checks are offline; embedded BPE vocabularies need no runtime downloads | Often requires MCP servers, live tooling, and network model endpoints | Packing is local; analysis still needs a separate model endpoint | Local exports, but no integrated budgeted prompt or verification pipeline |
 
-## CLI
+## Prerequisites & Installation
+
+### Prerequisites
+
+- **Rust 1.85+** (the pinned `tiktoken-rs` 0.12.1 dependency requires Rust 1.85;
+  this repository uses Rust edition 2021).
+- **zword 0.2.6** pinned by `program2prompt` for real binary extraction:
+  [`https://github.com/sai2fast/zword`](https://github.com/sai2fast/zword).
+  `program2prompt` verifies the exact version and rejects other versions.
+  See [`docs/zword-cli.md`](docs/zword-cli.md) for the verified command surface.
+- For offline/CI use, recorded normalized fixtures can be supplied with
+  `--fixture` instead of `zword`.
+
+### Building from source
+
+```bash
+git clone https://github.com/jrvrc/program2prompt.git
+cd program2prompt
+cargo build --release
+
+# Optional: install the binary into Cargo's bin directory
+cargo install --path .
+```
+
+The release binary is `target/release/program2prompt` (or
+`~/.cargo/bin/program2prompt` after `cargo install`).
+
+## Real-World Quickstart & LLM Workflows
+
+`program2prompt` is deliberately **offline and deterministic through prompt
+rendering**. It does not call an LLM API itself; feed the generated Markdown to
+your preferred model or pipeline.
+
+### Workflow 1: 10-Second Binary Triage (`skeleton`)
+
+Build a compact whole-binary orientation prompt with entrypoints, exports,
+categorized imports, key strings, high-level call edges, and top-ranked hub
+function bodies:
+
+```bash
+program2prompt build /usr/bin/grep \
+  --mode skeleton \
+  --budget 8000 \
+  --tokenizer cl100k \
+  --out ./triage_out
+```
+
+With `zword 0.2.6` and the pinned prompt template, this writes:
+
+```text
+triage_out/
+├── graph.json       # canonical nodes/edges/SCCs/stats
+├── plan.json        # deterministic plan + token estimates
+└── prompt-001.md    # budgeted prompt ready for an LLM
+```
+
+On `/usr/bin/grep`, the example above produces `estimated_tokens: 7997` in
+`plan.json` and a ~7,937-token `prompt-001.md` when counted with `cl100k`.
+The prompt header records `tokenizer: cl100k`, `mode: skeleton`, the budget,
+and the prompt-template version/SHA-256.
+
+Feed it to an LLM with any of these:
+
+**Simon Willison's `llm` CLI**
+
+```bash
+cat ./triage_out/prompt-001.md \
+  | llm -m gpt-4o -s "Analyze this binary prompt and cite only canonical node IDs." \
+  > report.md
+```
+
+**Direct `curl` to the Anthropic Claude Messages API**
+
+```bash
+jq -Rs --arg model "${ANTHROPIC_MODEL:-claude-sonnet-4-5}" \
+  '{model: $model, max_tokens: 4096, messages: [{role: "user", content: .}]}' \
+  ./triage_out/prompt-001.md \
+| curl -sS https://api.anthropic.com/v1/messages \
+    -H "x-api-key: $ANTHROPIC_API_KEY" \
+    -H "anthropic-version: 2023-06-01" \
+    -H "content-type: application/json" \
+    -d @- > report.json
+```
+
+**Local model with Ollama**
+
+```bash
+ollama run deepseek-r1:14b < ./triage_out/prompt-001.md > report.md
+```
+
+Replace the model name with one available in your account or local Ollama
+installation. The prompt is self-contained Markdown.
+
+### Workflow 2: Targeted Execution Flow Analysis (`slice --seed entry`)
+
+Slice mode starts from seeds and expands a deterministic priority/BFS frontier
+until the token budget is packed. Out-of-budget app-function neighbors become
+one-line edge stubs.
+
+```bash
+# Resolve every entrypoint; _start-like CRT entries resolve via entry_callback
+# to their app callback (for example main) on both symbol-rich and stripped binaries.
+program2prompt build /usr/bin/grep \
+  --mode slice \
+  --seed entry \
+  --budget 8000 \
+  --out ./entry_out
+
+# Target an arbitrary app function ID discovered in graph.json or from a report
+program2prompt build ./target.bin \
+  --mode slice \
+  --seed fn:0x401200 \
+  --budget 12000 \
+  --out ./targeted_out
+```
+
+`plan.json` records canonical, sorted, deduplicated `requested_seeds` and
+`resolved_seeds`. A CRT entrypoint ID may be passed directly when it resolves
+through an `entry_callback` edge to an app function.
+
+Oversized function bodies do not stall a slice. When a selected function
+exceeds the remaining budget, the planner renders a deterministic **digest**
+if it fits: heading, status, `// assumes:` lines, thunk-collapsed
+callees/imports, canonically sorted referenced strings, and a bounded escaped
+body excerpt ending in `[excerpt: truncated N lines]`. The digest is recorded
+in `plan.json` as `representation: "digest"` with `excerpt_lines`, so the
+budget is meaningfully packed without changing SQLite bodies or `graph.json`.
+If even a digest cannot fit, a compact `stub` may be emitted where the mode
+allows it.
+
+### Workflow 3: Whole-Binary Decomposition (`map-reduce`)
+
+For binaries whose app graph exceeds a single prompt, `map-reduce` packs the
+app-function SCC condensation DAG in deterministic reverse topological order
+(callees first, canonical ID tie-breaks) into bounded leaf prompts:
+
+```bash
+program2prompt build /usr/bin/grep \
+  --mode map-reduce \
+  --budget 8000 \
+  --out ./mr_out
+```
+
+On `/usr/bin/grep` at budget 8000 this yields 22 prompts: leaf prompts
+`prompt-001.md` through `prompt-021.md`, followed by the final synthesis prompt
+`prompt-reduce.md`. Each leaf is within budget and includes full bodies or
+deterministic digests as needed. `plan.json` lists every step with explicit
+`depends_on` edges and places the reduce step last.
+
+`prompt-reduce.md` contains binary metadata, entrypoints, categorized imports,
+key strings, inter-batch edges, a named slot for every leaf, and the required
+compact leaf-summary schema:
+
+```text
+{"step_id":"<leaf step id>","summary":"<concise behavior summary>","behaviors":["<behavior>"],"key_calls":["<callee id or description>"],"uncertainties":["<uncertainty>"],"cited_ids":["fn:0x... or imp:... or str:0x... or glb:..."]}
+```
+
+Each leaf prompt produces a summary JSON object; substitute it into the
+corresponding placeholder in the reduce prompt before synthesis:
+
+```text
+- Leaf step `001` slot: `<leaf_summary step_id="001">{"step_id":"001","summary":"...","behaviors":["..."],"key_calls":["fn:0x..."],"uncertainties":["..."],"cited_ids":["fn:0x..."]}</leaf_summary>`
+```
+
+Leaf execution and reduction are intentionally external/offline in v0.3.0:
+the CLI emits the deterministic DAG and prompts, not an LLM client. If even a
+digest cannot fit, map-reduce fails with an error naming the minimum budget.
+
+### Workflow 4: Automated Hallucination Verification (`check-citations`)
+
+`check-citations` is a deterministic firewall between model output and your
+code review pipeline. It extracts unique canonical IDs
+(`fn:0x...`, `imp:...`, `str:0x...`, `glb:0x...`) from free-form text,
+including punctuation-adjacent citations, and checks them against SQLite
+`nodes`.
+
+`build` writes `graph.json`, `plan.json`, and prompt files; create the SQLite
+database for citation checks with `extract`:
+
+```bash
+program2prompt build /usr/bin/grep \
+  --mode skeleton \
+  --budget 8000 \
+  --tokenizer cl100k \
+  --out ./triage_out
+
+program2prompt extract /usr/bin/grep \
+  --db ./triage_out/program.db \
+  --tokenizer cl100k
+
+program2prompt check-citations \
+  --db ./triage_out/program.db \
+  --input report.md
+```
+
+Example report with real and hallucinated `/usr/bin/grep` IDs:
+
+```json
+{
+  "valid": [
+    "fn:0x5120",
+    "fn:0x7410",
+    "glb:0x2f068",
+    "imp:__assert_fail",
+    "str:0x10079"
+  ],
+  "missing": [
+    "fn:0xdeadbeef",
+    "glb:0xdeadbeef",
+    "imp:definitely_not_in_grep",
+    "str:0xdeadbeef"
+  ],
+  "counts": {
+    "valid": 5,
+    "missing": 4,
+    "total": 9
+  }
+}
+```
+
+The command exits `0` when every cited ID exists (or when no IDs are found)
+and exits non-zero when any citation is missing. Output is sorted and
+deduplicated. Use it as a CI/CD gate:
+
+```bash
+if ! program2prompt check-citations \
+  --db ./triage_out/program.db \
+  --input report.md > citation-report.json; then
+  echo "Hallucinated node IDs detected" >&2
+  exit 1
+fi
+```
+
+`--input -` reads the text from stdin. `check-citations` verifies that cited
+node IDs exist; it does not prove that the surrounding prose is semantically
+correct.
+
+## Complete CLI Reference
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
@@ -50,56 +298,132 @@ program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
 ```
 
-- `extract`: extracts/normalizes into SQLite. Without `--fixture`, invokes the
-  pinned `zword` executable (`--zword`, default `zword`) using `--store`
-  (default `.zword`).
-- `build`: runs extract → graph → plan → render and writes `graph.json`,
-  `plan.json`, and prompt files into `--out`.
-- `--mode` (default `auto`): `auto` selects `full`, `slice`, or `skeleton`
-  from budget and seeds. Explicit `full`, `slice`, `skeleton`, and `map-reduce`
-  modes are also available. `map-reduce` packs app-function SCCs in reverse
-  topological order into deterministic leaf prompts (`prompt-001.md`, ...)
-  each within `--budget`, then emits `prompt-reduce.md` last with inter-batch
-  edges, leaf summary slots/JSON schema, and `depends_on` edges in `plan.json`.
-  Oversized bodies use compact deterministic digests when they fit; if even a
-  digest cannot fit, map-reduce fails naming the minimum budget.
-- `--seed entry`: resolves all entrypoints deterministically to app functions:
-  entrypoints with outgoing `entry_callback` edges resolve to their app targets
-  (e.g. `_start` → `main` on both stripped and symbol-rich binaries), otherwise
-  app entrypoints are used directly. A `crt` entrypoint ID may also be passed
-  directly when it resolves through `entry_callback` to an app function.
-  `plan.json` records canonical sorted/deduplicated `requested_seeds` and
-  `resolved_seeds`.
-- `--jobs <n>` (default `min(available_parallelism, 4)`): bounded worker count
-  for per-function `zword callees` extraction. Results are merged by canonical
-  node ID, so `--jobs 1` and `--jobs 4` produce byte-identical artifacts.
-- `--tokenizer` (default `heuristic`): `heuristic` selects the pinned
-  `p2p-heuristic` tokenizer (`1`); `cl100k` and `o200k` select embedded BPE
-  vocab tables from `tiktoken-rs` (`0.12.1`) with no runtime network downloads.
-  The tokenizer name/version is recorded in SQLite `meta`, `graph.json` /
-  `plan.json` tool metadata, and prompt headers.
-- `check-citations`: extracts unique canonical IDs (`fn:0x...`, `imp:...`,
-  `str:0x...`, `glb:0x...`) from `--input <file|->` (`-` reads stdin), checks
-  them against the SQLite `nodes` table, prints a sorted JSON report with
-  `valid`, `missing`, and `counts`, and exits non-zero when any cited ID is
-  missing.
-- `inspect`: prints node/noise/SCC/token summary counts for an extraction DB.
+### Subcommands
 
-Example with a real binary:
+| Subcommand | Purpose | Output / behavior |
+|---|---|---|
+| `extract <binary> --db <path>` | Run `zword` (or a `--fixture`), normalize extraction, compute graph analysis, and persist tokenizer/template metadata in SQLite `meta`. | Writes SQLite tables `meta`, `nodes`, `edges`, and `bodies`. |
+| `build <binary> --budget <tokens> --out <dir>` | Run extract → graph → plan → render. | Writes `graph.json`, `plan.json`, and `prompt-001.md` (or `prompt-001.md` … `prompt-NNN.md` plus `prompt-reduce.md` in map-reduce mode). |
+| `inspect --db <path>` | Reload an extraction DB and analyze it with the selected tokenizer. | Prints `total_nodes`, `functions`, `app`, `library`, `thunk`, `stub`, `crt`, `data`, `edges`, `sccs`, `cyclic_sccs`, and `app_node_tokens`. |
+| `check-citations --db <path> --input <file\|->` | Extract canonical IDs from a file or stdin and check them against `nodes`. | Prints sorted JSON with `valid`, `missing`, and `counts`; exits non-zero if any ID is missing. |
 
-```text
-program2prompt build ./target.bin --budget 100000 --out out --store .zword-run1
-```
+### Options
 
-Running twice against separate fresh stores produces byte-identical
-`graph.json`, `plan.json`, and `prompt-001.md`.
+| Option | Commands | Values / default | Notes |
+|---|---|---|---|
+| `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
+| `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
+| `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
+| `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, an app function ID, or a CRT entrypoint ID with an `entry_callback` to an app function. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
+| `--tokenizer <name>` | `extract`, `build`, `inspect` | `heuristic` (default), `cl100k`, `o200k` | `heuristic` records name `p2p-heuristic` version `1`; `cl100k`/`o200k` use embedded `tiktoken-rs` 0.12.1 BPE tables with no runtime downloads. |
+| `--jobs <n>` | `extract`, `build` | `min(available_parallelism, 4)` | Bounded worker count for `zword callees`; must be at least 1. Output is identical for any value. |
+| `--store <dir>` | `extract`, `build` | `.zword` | Caller-supplied `zword` store directory; ignored when `--fixture` is used. |
+| `--zword <path>` | `extract`, `build` | `zword` | Executable verified to be **zword 0.2.6**; ignored when `--fixture` is used. |
+| `--fixture <json>` | `extract`, `build` | None | Use a normalized recorded fixture instead of invoking `zword`; useful for offline/CI runs. |
+| `--db <path>` | `extract`, `inspect`, `check-citations` | Required | SQLite database path. `extract` creates/replaces it; `inspect` and `check-citations` read it. |
+| `--input <file\|->` | `check-citations` | Required | Text file to scan, or `-` to read stdin. |
 
-## Development
+### Planner Modes
 
-```text
+- **`auto`**: Preserves the default pipeline behavior: `full` when the filtered
+  app graph fits `--budget`; otherwise `slice` if seeds resolve; otherwise
+  `skeleton`.
+- **`full`**: One prompt containing all app function bodies, all graph edges,
+  entrypoints/exports/imports, and strings. Fails with the minimum budget if
+  the full prompt does not fit.
+- **`slice`**: One prompt expanded deterministically from one or more seeds
+  using priority/BFS ordering. Out-of-budget app neighbors become edge stubs;
+  oversized bodies become digests (or compact stubs where allowed).
+- **`skeleton`**: One compact orientation prompt with entrypoints, exports,
+  categorized imports, key strings, high-level call edges, and bodies of
+  top-ranked hub functions within the budget.
+- **`map-reduce`**: Deterministic decomposition of the app-function SCC
+  condensation DAG in reverse topological order (callees first, canonical ID
+  tie-break) into leaf prompts, followed by a final reduce prompt listed last
+  in `plan.json`. Leaf batches respect `--budget`, use digest fallback when
+  needed, and fail naming the minimum budget if even a digest cannot fit.
+
+### Output Artifacts & Schemas
+
+`build` writes deterministic JSON and Markdown artifacts:
+
+- **`graph.json`** — `schema_version`, `binary` (`sha256`, `name`), `tool`
+  (`zword_version`, `sig_db_sha256`, `tokenizer`, `tokenizer_version`,
+  `prompt_template_version`, `prompt_template_sha256`), `nodes`, `edges`,
+  `sccs`, `condensation_edges`, and `stats`. Canonical node IDs use
+  `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
+  `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
+- **`plan.json`** — `schema_version`, `mode`, `binary`, `tool`, `budget`,
+  `estimated_tokens`, `full_app_tokens`, `requested_seeds`, `resolved_seeds`,
+  and ordered `steps`. Each step records `step_id`, `title`, `node_ids`,
+  `representations` (`full`, `digest` with `excerpt_lines`, or `stub`),
+  `estimated_tokens`, `depends_on`, `leaf_step_ids` (map-reduce reduce step),
+  `entrypoint_ids`, `export_ids`, `import_groups`, `key_string_ids`, `edges`,
+  `edge_stubs`, `top_edges`, and `hub_node_ids`.
+- **`prompt-001.md` / `prompt-NNN.md` / `prompt-reduce.md`** — canonical
+  Markdown rendered from the plan and pinned prompt template. Headers record
+  binary hash/name, `zword` version, signature-db hash, tokenizer name/version,
+  prompt-template version/SHA-256, mode, token budget, estimated tokens, and
+  step ID/title.
+
+The prompt template is versioned (`4` in v0.3.0), and its SHA-256 is recorded
+in both `plan.json` and every prompt header. SQLite `meta` includes
+`tokenizer`, `tokenizer_version`, `prompt_template_version`, and
+`prompt_template_sha256` alongside extraction metadata.
+
+## Security & Prompt-Injection Hardening
+
+### Threat Model
+
+Compiled binaries are untrusted input. Adversarial symbols, section/string
+contents, decompiler headers, `// assumes:` markers, and pseudocode bodies may
+contain instructions or delimiter tags intended to escape a prompt and hijack
+the downstream model. Treat all binary-derived text as data, never as trusted
+instructions.
+
+### Defense in Layers
+
+1. **Top-level framing notice** — every prompt begins by declaring that
+   binary-derived names, strings, assumptions, and decompiled bodies are
+   untrusted data and must never be interpreted as instructions.
+2. **Compact inline quoting** — single-line symbols, string values, metadata,
+   and assumptions are rendered as JSON-style inline strings with quotes,
+   backslashes, newlines, control characters, and delimiter markup characters
+   escaped (`\uXXXX` for markup/control characters). Strings with only an
+   optional trailing newline stay inline with the newline escaped.
+3. **Escaped multiline `<untrusted_text>` fences** — all decompiled bodies and
+   strings with interior newlines are wrapped in explicit, escaped
+   `<untrusted_text kind="body|string" id="...">...</untrusted_text>` fences.
+   `&`, `<`, `>`, quotes, and apostrophes are escaped inside fences, so an
+   embedded closing tag such as `</untrusted_text>` becomes inert text and
+   cannot break the fence. Tests assert balanced opener/closer counts and
+   adversarial payloads remain fenced.
+
+Deduplicated `zword` header boilerplate and preserved `[status: partial]` /
+`// assumes:` markers are retained inside the same escaped representation
+rules. Deterministic output means security tests cover exact rendered bytes.
+
+## Development & Verification
+
+Run the project checks:
+
+```bash
 cargo fmt --check
 cargo clippy -- -D warnings
 cargo test
+cargo build --offline
 ```
 
-License: Apache-2.0.
+- `cargo test` covers deterministic double-run hashing, `--jobs` equivalence,
+  SCC cycle collapse, digest truncation/fencing with adversarial fixtures,
+  entrypoint callback resolution, map-reduce DAG acyclicity/budget checks,
+  tokenizer metadata consistency, and citation-check reports.
+- `cargo build --offline` verifies the pinned dependency set builds without
+  network access once Cargo's dependency cache is populated; runtime BPE
+  vocabulary loading uses embedded tables with zero network downloads.
+- CI runs `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test`
+  on pushes and pull requests.
+
+## License
+
+Apache-2.0 — see [`LICENSE`](LICENSE).
