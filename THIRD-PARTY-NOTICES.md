@@ -7,11 +7,10 @@ the full license texts and copyright notices from the corresponding crate
 archives (this file is a license inventory, not a replacement for those
 notices).
 
-Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
+Generated from `cargo metadata --locked --format-version 1` (101 dependencies):
 
 | Crate | Version | License |
 |---|---|---|
-| `ahash` | 0.8.17 | MIT OR Apache-2.0 |
 | `aho-corasick` | 1.1.5 | Unlicense OR MIT |
 | `anstream` | 1.0.1 | MIT OR Apache-2.0 |
 | `anstyle` | 1.0.15 | MIT OR Apache-2.0 |
@@ -26,7 +25,6 @@ Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 |
 | `block-buffer` | 0.10.4 | MIT OR Apache-2.0 |
 | `bstr` | 1.14.0 | MIT OR Apache-2.0 |
-| `bumpalo` | 3.20.4 | MIT OR Apache-2.0 |
 | `cc` | 1.16.0 | MIT OR Apache-2.0 |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
 | `clap` | 4.6.10 | MIT OR Apache-2.0 |
@@ -50,18 +48,18 @@ Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
 | `fastrand` | 2.5.0 | Apache-2.0 OR MIT |
 | `find-msvc-tools` | 0.1.18 | MIT OR Apache-2.0 |
 | `fnv` | 1.0.7 | Apache-2.0 / MIT |
+| `foldhash` | 0.2.0 | Zlib |
 | `generic-array` | 0.14.7 | MIT |
 | `getrandom` | 0.4.4 | MIT OR Apache-2.0 |
 | `handlebars` | 6.4.4 | MIT |
-| `hashbrown` | 0.14.5 | MIT OR Apache-2.0 |
-| `hashlink` | 0.9.1 | MIT OR Apache-2.0 |
+| `hashbrown` | 0.17.2 | MIT OR Apache-2.0 |
+| `hashlink` | 0.12.3 | MIT OR Apache-2.0 |
 | `heck` | 0.5.0 | MIT OR Apache-2.0 |
 | `ident_case` | 1.0.1 | MIT/Apache-2.0 |
 | `is_terminal_polyfill` | 1.70.2 | MIT OR Apache-2.0 |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 |
-| `js-sys` | 0.3.108 | MIT OR Apache-2.0 |
 | `libc` | 0.2.192 | MIT OR Apache-2.0 |
-| `libsqlite3-sys` | 0.30.1 | MIT |
+| `libsqlite3-sys` | 0.41.0 | MIT |
 | `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | `log` | 0.4.35 | MIT OR Apache-2.0 |
 | `memchr` | 2.8.4 | Unlicense OR MIT |
@@ -75,7 +73,6 @@ Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
 | `pest_generator` | 2.9.7 | MIT OR Apache-2.0 |
 | `pest_meta` | 2.9.7 | MIT OR Apache-2.0 |
 | `pest_stack_guard` | 1.0.1 | MIT OR Apache-2.0 |
-| `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT |
 | `pkg-config` | 0.3.34 | MIT OR Apache-2.0 |
 | `proc-macro2` | 1.0.113 | MIT OR Apache-2.0 |
 | `psm` | 0.1.32 | MIT OR Apache-2.0 |
@@ -84,10 +81,10 @@ Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
 | `regex` | 1.13.2 | MIT OR Apache-2.0 |
 | `regex-automata` | 0.4.19 | MIT OR Apache-2.0 |
 | `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 |
-| `rusqlite` | 0.32.1 | MIT |
+| `rsqlite-vfs` | 0.2.0 | MIT |
+| `rusqlite` | 0.44.0 | MIT |
 | `rustc-hash` | 2.1.5 | Apache-2.0 OR MIT |
 | `rustix` | 1.1.7 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
-| `rustversion` | 1.0.23 | MIT OR Apache-2.0 |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 |
 | `serde_derive` | 1.0.230 | MIT OR Apache-2.0 |
@@ -95,6 +92,7 @@ Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
 | `sha2` | 0.10.9 | MIT OR Apache-2.0 |
 | `shlex` | 2.0.1 | MIT OR Apache-2.0 |
 | `smallvec` | 1.16.7 | MIT OR Apache-2.0 |
+| `sqlite-wasm-rs` | 0.7.1 | MIT |
 | `stacker` | 0.1.25 | MIT OR Apache-2.0 |
 | `strsim` | 0.11.1 | MIT |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 |
@@ -103,21 +101,14 @@ Generated from `cargo metadata --locked --format-version 1` (110 dependencies):
 | `thiserror` | 2.0.27 | MIT OR Apache-2.0 |
 | `thiserror-impl` | 2.0.27 | MIT OR Apache-2.0 |
 | `tiktoken-rs` | 0.12.1 | MIT |
-| `tokio` | 1.55.1 | MIT |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 |
 | `ucd-trie` | 0.1.8 | MIT OR Apache-2.0 |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | `utf8parse` | 0.2.2 | Apache-2.0 OR MIT |
 | `vcpkg` | 0.2.15 | MIT/Apache-2.0 |
 | `version_check` | 0.9.5 | MIT/Apache-2.0 |
-| `wasm-bindgen` | 0.2.131 | MIT OR Apache-2.0 |
-| `wasm-bindgen-macro` | 0.2.131 | MIT OR Apache-2.0 |
-| `wasm-bindgen-macro-support` | 0.2.131 | MIT OR Apache-2.0 |
-| `wasm-bindgen-shared` | 0.2.131 | MIT OR Apache-2.0 |
 | `windows-link` | 0.101.0 | MIT OR Apache-2.0 |
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 |
 | `windows-sys` | 0.101.0 | MIT OR Apache-2.0 |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 |
-| `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
-| `zerocopy-derive` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | `zmij` | 1.0.23 | MIT |
