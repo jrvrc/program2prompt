@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use rusqlite::Connection;
 
 use crate::db;
@@ -18,6 +18,28 @@ use crate::tokenizer::DeterministicTokenizer;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum BuildMode {
+    Auto,
+    Full,
+    Slice,
+    Skeleton,
+    #[value(name = "map-reduce")]
+    MapReduce,
+}
+
+impl From<BuildMode> for plan::PlanMode {
+    fn from(mode: BuildMode) -> Self {
+        match mode {
+            BuildMode::Auto => plan::PlanMode::Auto,
+            BuildMode::Full => plan::PlanMode::Full,
+            BuildMode::Slice => plan::PlanMode::Slice,
+            BuildMode::Skeleton => plan::PlanMode::Skeleton,
+            BuildMode::MapReduce => plan::PlanMode::MapReduce,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -46,6 +68,9 @@ enum Commands {
         budget: usize,
         #[arg(long = "seed")]
         seeds: Vec<String>,
+        /// Planning mode: auto, full, slice, skeleton, or map-reduce.
+        #[arg(long, value_enum, default_value_t = BuildMode::Auto)]
+        mode: BuildMode,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -131,6 +156,7 @@ fn run_build(
     binary: &Path,
     budget: usize,
     seeds: &[String],
+    mode: plan::PlanMode,
     out_dir: &Path,
     options: ExtractionOptions<'_>,
 ) -> Result<()> {
@@ -146,7 +172,7 @@ fn run_build(
     let graph = graph::analyze_db(&conn, &tokenizer)?;
     db::persist_analysis(&mut conn, &graph)?;
     let bodies = db::load_bodies(&conn)?;
-    let plan = plan::build_plan(&graph, &bodies, budget, seeds, &tokenizer)?;
+    let plan = plan::build_plan_with_mode(&graph, &bodies, budget, seeds, &tokenizer, mode)?;
     let prompts = render::render_plan(&graph, &plan, &bodies, &tokenizer)?;
 
     fs::create_dir_all(out_dir)
@@ -214,6 +240,7 @@ pub fn run() -> Result<()> {
             binary,
             budget,
             seeds,
+            mode,
             out,
             fixture,
             store,
@@ -223,6 +250,7 @@ pub fn run() -> Result<()> {
             &binary,
             budget,
             &seeds,
+            mode.into(),
             &out,
             ExtractionOptions {
                 fixture: fixture.as_deref(),

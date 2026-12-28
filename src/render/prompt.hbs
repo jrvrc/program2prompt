@@ -76,6 +76,15 @@
 {{{this}}}
 {{/each}}
 {{/if}}
+{{#if has_leaf_slots}}
+
+## Leaf summary slots
+Return one compact JSON object for every leaf step, replacing each placeholder. Required leaf-summary schema:
+`{"step_id":"<leaf step id>","summary":"<concise behavior summary>","behaviors":["<behavior>"],"key_calls":["<callee id or description>"],"uncertainties":["<uncertainty>"],"cited_ids":["fn:0x... or imp:... or str:0x... or glb:..."]}`
+{{#each leaf_slots}}
+- Leaf step `{{this}}` slot: `<leaf_summary step_id="{{this}}">PENDING_COMPACT_JSON_LEAF_SUMMARY</leaf_summary>`
+{{/each}}
+{{/if}}
 {{#if has_bodies}}
 
 ## Function bodies

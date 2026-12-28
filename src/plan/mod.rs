@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -8,14 +8,16 @@ use crate::db::BodyRecord;
 use crate::graph::imports::classify_import;
 use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
 use crate::render::{
-    build_digest_body, decompiled_body_line_count, quote_untrusted_inline, render_edge_lines,
-    render_stub_body, render_untrusted_value, split_zword_headers,
+    build_digest_body, decompiled_body_line_count, quote_untrusted_inline, reduce_leaf_extra_text,
+    render_edge_lines, render_stub_body, render_untrusted_value, split_zword_headers,
 };
 use crate::tokenizer::Tokenizer;
 
 const BASE_PROMPT_OVERHEAD_TOKENS: usize = 256;
 const NODE_RENDER_OVERHEAD_TOKENS: usize = 24;
 const DIGEST_BUDGET_SAFETY_TOKENS: usize = 256;
+const MAP_REDUCE_LEAF_SAFETY_TOKENS: usize = 384;
+const MAP_REDUCE_REDUCE_SAFETY_TOKENS: usize = 192;
 const SKELETON_KEY_STRING_LIMIT: usize = 12;
 const SKELETON_TOP_EDGE_LIMIT: usize = 64;
 
@@ -60,6 +62,10 @@ pub struct PlanStep {
     pub node_ids: Vec<String>,
     pub representations: Vec<PlanRepresentation>,
     pub estimated_tokens: usize,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaf_step_ids: Vec<String>,
     pub entrypoint_ids: Vec<String>,
     pub export_ids: Vec<String>,
     pub import_groups: Vec<ImportGroup>,
@@ -82,6 +88,15 @@ pub struct Plan {
     pub requested_seeds: Vec<String>,
     pub resolved_seeds: Vec<String>,
     pub steps: Vec<PlanStep>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanMode {
+    Auto,
+    Full,
+    Slice,
+    Skeleton,
+    MapReduce,
 }
 
 pub const ENTRY_SEED: &str = "entry";
@@ -246,12 +261,26 @@ fn stub_node_cost(
         + 8
 }
 
-fn representation_node_cost(
+fn full_node_cost_exact(
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    let body = bodies.get(&node.id);
+    let body_text = body_text_for_digest(body);
+    let rendered = render_untrusted_value("body", &node.id, &body_text);
+    tokenizer.count_tokens(&node_prefix_for_estimate(node, body))
+        + tokenizer.count_tokens(&rendered)
+        + 8
+}
+
+fn representation_node_cost_with_model(
     graph: &Graph,
     node: &GraphNode,
     bodies: &BTreeMap<String, BodyRecord>,
     representation: &PlanRepresentation,
     tokenizer: &dyn Tokenizer,
+    exact_full: bool,
 ) -> usize {
     match representation.representation.as_str() {
         "digest" => digest_node_cost(
@@ -262,8 +291,19 @@ fn representation_node_cost(
             tokenizer,
         ),
         "stub" => stub_node_cost(node, bodies, tokenizer),
+        _ if exact_full => full_node_cost_exact(node, bodies, tokenizer),
         _ => node.token_count + NODE_RENDER_OVERHEAD_TOKENS,
     }
+}
+
+fn representation_node_cost(
+    graph: &Graph,
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    representation: &PlanRepresentation,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    representation_node_cost_with_model(graph, node, bodies, representation, tokenizer, false)
 }
 
 fn max_digest_lines_for_allowance(
@@ -327,6 +367,17 @@ pub fn build_plan(
     seeds: &[String],
     tokenizer: &dyn Tokenizer,
 ) -> Result<Plan> {
+    build_plan_with_mode(graph, bodies, budget, seeds, tokenizer, PlanMode::Auto)
+}
+
+pub fn build_plan_with_mode(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    budget: usize,
+    seeds: &[String],
+    tokenizer: &dyn Tokenizer,
+    requested_mode: PlanMode,
+) -> Result<Plan> {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
@@ -338,16 +389,54 @@ pub fn build_plan(
     let full_step = make_full_step(graph);
     let full_cost = estimate_plan_step_with_bodies(graph, bodies, &full_step, tokenizer);
 
-    let (mode, mut step, estimated_tokens) = if full_cost <= budget {
-        ("full", full_step, full_cost)
-    } else if !resolved_seeds.is_empty() {
-        let step = make_slice_step(graph, bodies, &resolved_seeds, budget, tokenizer);
-        let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
-        ("slice", step, estimate)
-    } else {
-        let step = make_skeleton_step(graph, bodies, budget, tokenizer);
-        let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
-        ("skeleton", step, estimate)
+    if requested_mode == PlanMode::MapReduce {
+        return build_map_reduce_plan(
+            graph,
+            bodies,
+            budget,
+            full_cost,
+            requested_seeds,
+            resolved_seeds,
+            tokenizer,
+        );
+    }
+
+    let (mode, mut step, estimated_tokens) = match requested_mode {
+        PlanMode::Auto => {
+            if full_cost <= budget {
+                ("full", full_step, full_cost)
+            } else if !resolved_seeds.is_empty() {
+                let step = make_slice_step(graph, bodies, &resolved_seeds, budget, tokenizer);
+                let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
+                ("slice", step, estimate)
+            } else {
+                let step = make_skeleton_step(graph, bodies, budget, tokenizer);
+                let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
+                ("skeleton", step, estimate)
+            }
+        }
+        PlanMode::Full => {
+            if full_cost > budget {
+                bail!(
+                    "full mode requires at least {full_cost} tokens (minimum budget {full_cost})"
+                );
+            }
+            ("full", full_step, full_cost)
+        }
+        PlanMode::Slice => {
+            if resolved_seeds.is_empty() {
+                bail!("slice mode requires at least one --seed");
+            }
+            let step = make_slice_step(graph, bodies, &resolved_seeds, budget, tokenizer);
+            let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
+            ("slice", step, estimate)
+        }
+        PlanMode::Skeleton => {
+            let step = make_skeleton_step(graph, bodies, budget, tokenizer);
+            let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
+            ("skeleton", step, estimate)
+        }
+        PlanMode::MapReduce => unreachable!(),
     };
     step.estimated_tokens = estimated_tokens;
 
@@ -489,6 +578,8 @@ fn make_full_step(graph: &Graph) -> PlanStep {
         node_ids,
         representations,
         estimated_tokens: 0,
+        depends_on: Vec::new(),
+        leaf_step_ids: Vec::new(),
         entrypoint_ids: all_entries(graph),
         export_ids: all_exports(graph),
         import_groups: import_groups(graph, None),
@@ -668,6 +759,8 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeMap<String, PlanRepresenta
         node_ids,
         representations,
         estimated_tokens: 0,
+        depends_on: Vec::new(),
+        leaf_step_ids: Vec::new(),
         entrypoint_ids,
         export_ids,
         import_groups: import_groups(graph, Some(&referenced_imports)),
@@ -871,6 +964,8 @@ fn make_skeleton_step(
         node_ids: Vec::new(),
         representations: Vec::new(),
         estimated_tokens: 0,
+        depends_on: Vec::new(),
+        leaf_step_ids: Vec::new(),
         entrypoint_ids: app_entries(graph),
         export_ids: app_exports(graph),
         import_groups: import_groups(graph, None),
@@ -983,8 +1078,509 @@ fn trim_fixed_sections(
     }
 }
 
+struct AppSccGroup {
+    scc_id: String,
+    function_ids: Vec<String>,
+}
+
+fn ordered_app_scc_groups(graph: &Graph) -> Result<Vec<AppSccGroup>> {
+    let mut by_scc: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for node in &graph.nodes {
+        if node.kind != "function" || node.noise != "app" {
+            continue;
+        }
+        let scc_id = node
+            .scc_id
+            .clone()
+            .unwrap_or_else(|| format!("node:{}", node.id));
+        by_scc.entry(scc_id).or_default().push(node.id.clone());
+    }
+    for ids in by_scc.values_mut() {
+        ids.sort();
+        ids.dedup();
+    }
+    let app_scc_ids: BTreeSet<String> = by_scc.keys().cloned().collect();
+    if app_scc_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut outdegree: BTreeMap<String, usize> =
+        app_scc_ids.iter().map(|id| (id.clone(), 0)).collect();
+    let mut predecessors: BTreeMap<String, BTreeSet<String>> = app_scc_ids
+        .iter()
+        .map(|id| (id.clone(), BTreeSet::new()))
+        .collect();
+    for edge in &graph.condensation_edges {
+        if edge.from_id == edge.to_id
+            || !app_scc_ids.contains(&edge.from_id)
+            || !app_scc_ids.contains(&edge.to_id)
+        {
+            continue;
+        }
+        if predecessors
+            .get_mut(&edge.to_id)
+            .expect("app SCC predecessor set")
+            .insert(edge.from_id.clone())
+        {
+            *outdegree.get_mut(&edge.from_id).expect("app SCC outdegree") += 1;
+        }
+    }
+
+    // Reverse topological order: process sink SCCs (callees) first. Ties are
+    // broken by the lexicographically smallest canonical member ID so the
+    // packing order is deterministic and independent of SCC numbering.
+    let canonical_key = |scc_id: &str| -> String {
+        by_scc
+            .get(scc_id)
+            .and_then(|ids| ids.first())
+            .cloned()
+            .unwrap_or_else(|| scc_id.to_string())
+    };
+    let mut ready: BTreeSet<(String, String)> = outdegree
+        .iter()
+        .filter(|(_, &degree)| degree == 0)
+        .map(|(id, _)| (canonical_key(id), id.clone()))
+        .collect();
+    let mut ordered_ids = Vec::with_capacity(app_scc_ids.len());
+    while let Some((_, id)) = ready.iter().next().cloned() {
+        ready.remove(&(canonical_key(&id), id.clone()));
+        ordered_ids.push(id.clone());
+        if let Some(preds) = predecessors.get(&id) {
+            for pred in preds {
+                let degree = outdegree.get_mut(pred).expect("app SCC outdegree");
+                *degree -= 1;
+                if *degree == 0 {
+                    ready.insert((canonical_key(pred), pred.clone()));
+                }
+            }
+        }
+    }
+    if ordered_ids.len() != app_scc_ids.len() {
+        bail!("map-reduce condensation graph is not acyclic");
+    }
+    Ok(ordered_ids
+        .into_iter()
+        .map(|scc_id| AppSccGroup {
+            function_ids: by_scc.get(&scc_id).cloned().unwrap_or_default(),
+            scc_id,
+        })
+        .collect())
+}
+
+fn ordered_ids_for_selection(graph: &Graph, selected: &BTreeSet<String>) -> Vec<String> {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut nodes: Vec<&GraphNode> = selected
+        .iter()
+        .filter_map(|id| nodes_by_id.get(id.as_str()).copied())
+        .collect();
+    nodes.sort_by_key(|node| body_sort_key(node));
+    nodes.into_iter().map(|node| node.id.clone()).collect()
+}
+
+fn assemble_selected_step(
+    graph: &Graph,
+    selected: &BTreeMap<String, PlanRepresentation>,
+) -> PlanStep {
+    assemble_slice_step(graph, selected)
+}
+
+fn build_map_leaf_step(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    selected_ids: &BTreeSet<String>,
+    effective_budget: usize,
+    tokenizer: &dyn Tokenizer,
+) -> (Option<PlanStep>, usize) {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let ordered_ids = ordered_ids_for_selection(graph, selected_ids);
+
+    let all_full: BTreeMap<String, PlanRepresentation> = ordered_ids
+        .iter()
+        .map(|id| (id.clone(), full_representation(id)))
+        .collect();
+    let full_step = assemble_selected_step(graph, &all_full);
+    let full_estimate = estimate_map_step(graph, bodies, &full_step, tokenizer);
+    if full_estimate <= effective_budget {
+        return (Some(full_step), full_estimate);
+    }
+
+    // Baseline minimal representation per function: full when cheaper,
+    // otherwise a zero-line digest (expanded later to use remaining budget).
+    let mut minimal: BTreeMap<String, PlanRepresentation> = BTreeMap::new();
+    for id in &ordered_ids {
+        let Some(node) = nodes_by_id.get(id.as_str()) else {
+            continue;
+        };
+        let full_cost = full_node_cost_exact(node, bodies, tokenizer);
+        let digest_zero = digest_node_cost(graph, node, bodies, 0, tokenizer);
+        let rep = if full_cost <= digest_zero {
+            full_representation(id)
+        } else {
+            PlanRepresentation {
+                id: id.clone(),
+                representation: "digest".to_string(),
+                excerpt_lines: Some(0),
+            }
+        };
+        minimal.insert(id.clone(), rep);
+    }
+    let minimal_step = assemble_selected_step(graph, &minimal);
+    let minimal_estimate = estimate_map_step(graph, bodies, &minimal_step, tokenizer);
+    if minimal_estimate > effective_budget {
+        return (None, minimal_estimate);
+    }
+
+    let mut chosen = minimal;
+    for id in &ordered_ids {
+        let Some(rep) = chosen.get(id).cloned() else {
+            continue;
+        };
+        if rep.representation != "digest" {
+            continue;
+        }
+        let total = bodies
+            .get(id)
+            .map(|record| decompiled_body_line_count(&record.text))
+            .unwrap_or(0);
+        let current = rep.excerpt_lines.unwrap_or(0);
+        if current >= total {
+            continue;
+        }
+        let mut low = current;
+        let mut high = total;
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            let mut trial = rep.clone();
+            trial.excerpt_lines = Some(mid);
+            chosen.insert(id.clone(), trial);
+            let trial_step = assemble_selected_step(graph, &chosen);
+            if estimate_map_step(graph, bodies, &trial_step, tokenizer) <= effective_budget {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        let mut final_rep = rep;
+        final_rep.excerpt_lines = Some(low);
+        chosen.insert(id.clone(), final_rep);
+    }
+
+    let step = assemble_selected_step(graph, &chosen);
+    let estimate = estimate_map_step(graph, bodies, &step, tokenizer);
+    if estimate <= effective_budget {
+        (Some(step), estimate)
+    } else {
+        (None, estimate)
+    }
+}
+
+fn trim_reduce_step_to_budget(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    step: &mut PlanStep,
+    effective_budget: usize,
+    original_budget: usize,
+    tokenizer: &dyn Tokenizer,
+) -> Result<()> {
+    loop {
+        let estimate = estimate_plan_step_with_bodies(graph, bodies, step, tokenizer);
+        if estimate <= effective_budget {
+            return Ok(());
+        }
+        let mut changed = false;
+        if step.export_ids.pop().is_some() {
+            changed = true;
+        } else if step.key_string_ids.len() > 1 {
+            step.key_string_ids.pop();
+            changed = true;
+        } else if step.edges.len() > 1 {
+            step.edges.pop();
+            changed = true;
+        } else {
+            let total_imports: usize = step.import_groups.iter().map(|g| g.ids.len()).sum();
+            if total_imports > 1 {
+                let group_count = step.import_groups.len();
+                if let Some(group) = step.import_groups.last_mut() {
+                    if group.ids.len() > 1 {
+                        group.ids.pop();
+                        group.count = group.ids.len();
+                    } else if group_count > 1 {
+                        step.import_groups.pop();
+                    } else {
+                        group.ids.pop();
+                        group.count = 0;
+                        step.import_groups.pop();
+                    }
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            if step.key_string_ids.pop().is_some() || step.edges.pop().is_some() {
+                changed = true;
+            } else if let Some(group) = step.import_groups.last_mut() {
+                if group.ids.pop().is_some() {
+                    group.count = group.ids.len();
+                    if group.ids.is_empty() {
+                        step.import_groups.pop();
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            let estimate = estimate_plan_step_with_bodies(graph, bodies, step, tokenizer);
+            let min_budget = estimate.saturating_add(MAP_REDUCE_REDUCE_SAFETY_TOKENS);
+            bail!(
+                "map-reduce budget {original_budget} is too small for the reduce prompt: minimum budget is {min_budget} tokens"
+            );
+        }
+    }
+}
+
+fn build_map_reduce_plan(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    budget: usize,
+    full_cost: usize,
+    requested_seeds: Vec<String>,
+    resolved_seeds: Vec<String>,
+    tokenizer: &dyn Tokenizer,
+) -> Result<Plan> {
+    let leaf_budget = budget.saturating_sub(MAP_REDUCE_LEAF_SAFETY_TOKENS);
+    let reduce_budget = budget.saturating_sub(MAP_REDUCE_REDUCE_SAFETY_TOKENS);
+    let scc_groups = ordered_app_scc_groups(graph)?;
+    let mut pending: VecDeque<AppSccGroup> = scc_groups.into_iter().collect();
+
+    let mut current_ids: BTreeSet<String> = BTreeSet::new();
+    let mut current_sccs: BTreeSet<String> = BTreeSet::new();
+    let mut current_step: Option<PlanStep> = None;
+    let mut leaves: Vec<(PlanStep, BTreeSet<String>)> = Vec::new();
+
+    while let Some(group) = pending.pop_front() {
+        let mut candidate_ids = current_ids.clone();
+        candidate_ids.extend(group.function_ids.iter().cloned());
+        let (candidate_step, min_estimate) =
+            build_map_leaf_step(graph, bodies, &candidate_ids, leaf_budget, tokenizer);
+        if let Some(step) = candidate_step {
+            current_ids = candidate_ids;
+            current_sccs.insert(group.scc_id.clone());
+            current_step = Some(step);
+            continue;
+        }
+        if !current_ids.is_empty() {
+            let mut step = current_step.take().expect("current step");
+            let number = leaves.len() + 1;
+            step.step_id = format!("{number:03}");
+            step.title = format!("Map leaf {number:03}");
+            leaves.push((step, std::mem::take(&mut current_sccs)));
+            current_ids.clear();
+            pending.push_front(group);
+            continue;
+        }
+        if group.function_ids.len() > 1 {
+            for function_id in group.function_ids.into_iter().rev() {
+                pending.push_front(AppSccGroup {
+                    scc_id: group.scc_id.clone(),
+                    function_ids: vec![function_id],
+                });
+            }
+            continue;
+        }
+        let function_id = group.function_ids.first().cloned().unwrap_or_default();
+        let minimum_budget = min_estimate.saturating_add(MAP_REDUCE_LEAF_SAFETY_TOKENS);
+        bail!(
+            "map-reduce budget {budget} is too small for function '{function_id}': even a digest requires at least {minimum_budget} tokens (minimum budget {minimum_budget})"
+        );
+    }
+    if !current_ids.is_empty() {
+        let mut step = current_step.take().expect("current step");
+        let number = leaves.len() + 1;
+        step.step_id = format!("{number:03}");
+        step.title = format!("Map leaf {number:03}");
+        leaves.push((step, current_sccs));
+    }
+
+    let leaf_step_ids: Vec<String> = leaves
+        .iter()
+        .map(|(step, _)| step.step_id.clone())
+        .collect();
+    let step_index: BTreeMap<String, usize> = leaf_step_ids
+        .iter()
+        .enumerate()
+        .map(|(idx, id)| (id.clone(), idx))
+        .collect();
+
+    let mut function_leaf: BTreeMap<String, String> = BTreeMap::new();
+    let mut scc_leaves: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (step, sccs) in &leaves {
+        for id in &step.node_ids {
+            function_leaf.insert(id.clone(), step.step_id.clone());
+        }
+        for scc_id in sccs {
+            scc_leaves
+                .entry(scc_id.clone())
+                .or_default()
+                .insert(step.step_id.clone());
+        }
+    }
+
+    let mut dependencies: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // If a large cyclic SCC had to be split across several leaves, keep a
+    // deterministic dependency chain from later split leaves to earlier ones.
+    for leaf_ids in scc_leaves.values() {
+        if leaf_ids.len() <= 1 {
+            continue;
+        }
+        let mut ordered: Vec<&String> = leaf_ids.iter().collect();
+        ordered.sort_by_key(|leaf_id| step_index.get(*leaf_id).copied().unwrap_or(usize::MAX));
+        for pair in ordered.windows(2) {
+            dependencies
+                .entry(pair[1].clone())
+                .or_default()
+                .insert(pair[0].clone());
+        }
+    }
+    for edge in &graph.condensation_edges {
+        let (Some(from_leaves), Some(to_leaves)) =
+            (scc_leaves.get(&edge.from_id), scc_leaves.get(&edge.to_id))
+        else {
+            continue;
+        };
+        for from_leaf in from_leaves {
+            for to_leaf in to_leaves {
+                if from_leaf == to_leaf {
+                    continue;
+                }
+                let from_idx = step_index.get(from_leaf).copied().unwrap_or(usize::MAX);
+                let to_idx = step_index.get(to_leaf).copied().unwrap_or(usize::MAX);
+                if to_idx < from_idx {
+                    dependencies
+                        .entry(from_leaf.clone())
+                        .or_default()
+                        .insert(to_leaf.clone());
+                }
+            }
+        }
+    }
+
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut inter_batch_edges = BTreeSet::new();
+    for edge in &graph.edges {
+        if !is_call_like_kind(&edge.kind) {
+            continue;
+        }
+        let (Some(from), Some(to)) = (
+            nodes_by_id.get(edge.from_id.as_str()),
+            nodes_by_id.get(edge.to_id.as_str()),
+        ) else {
+            continue;
+        };
+        if from.kind != "function"
+            || from.noise != "app"
+            || to.kind != "function"
+            || to.noise != "app"
+        {
+            continue;
+        }
+        let (Some(from_leaf), Some(to_leaf)) = (
+            function_leaf.get(&edge.from_id),
+            function_leaf.get(&edge.to_id),
+        ) else {
+            continue;
+        };
+        if from_leaf != to_leaf {
+            inter_batch_edges.insert(PlanEdge::from_graph(edge));
+        }
+    }
+
+    let mut leaf_steps: Vec<PlanStep> = Vec::with_capacity(leaves.len());
+    for (mut step, _) in leaves {
+        step.depends_on = dependencies
+            .get(&step.step_id)
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default();
+        step.estimated_tokens = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
+        leaf_steps.push(step);
+    }
+
+    let mut entrypoint_ids = all_entries(graph);
+    entrypoint_ids.extend(resolve_entrypoint_seeds(graph));
+    entrypoint_ids.sort();
+    entrypoint_ids.dedup();
+
+    let mut reduce_step = PlanStep {
+        step_id: "reduce".to_string(),
+        title: "Reduce synthesis".to_string(),
+        node_ids: Vec::new(),
+        representations: Vec::new(),
+        estimated_tokens: 0,
+        depends_on: leaf_step_ids.clone(),
+        leaf_step_ids: leaf_step_ids.clone(),
+        entrypoint_ids,
+        export_ids: all_exports(graph),
+        import_groups: import_groups(graph, None),
+        key_string_ids: skeleton_key_strings(graph),
+        edges: inter_batch_edges.into_iter().collect(),
+        edge_stubs: Vec::new(),
+        top_edges: Vec::new(),
+        hub_node_ids: Vec::new(),
+    };
+    trim_reduce_step_to_budget(
+        graph,
+        bodies,
+        &mut reduce_step,
+        reduce_budget,
+        budget,
+        tokenizer,
+    )?;
+    reduce_step.estimated_tokens =
+        estimate_plan_step_with_bodies(graph, bodies, &reduce_step, tokenizer);
+
+    let mut steps = leaf_steps;
+    steps.push(reduce_step);
+    let estimated_tokens = steps
+        .iter()
+        .map(|step| step.estimated_tokens)
+        .sum::<usize>();
+
+    Ok(Plan {
+        schema_version: 1,
+        mode: "map-reduce".to_string(),
+        binary: graph.binary.clone(),
+        tool: graph.tool.clone(),
+        budget,
+        estimated_tokens,
+        full_app_tokens: full_cost,
+        requested_seeds,
+        resolved_seeds,
+        steps,
+    })
+}
+
 pub fn estimate_plan_step(graph: &Graph, step: &PlanStep, tokenizer: &dyn Tokenizer) -> usize {
     estimate_plan_step_with_bodies(graph, &BTreeMap::new(), step, tokenizer)
+}
+
+fn estimate_map_step(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    step: &PlanStep,
+    tokenizer: &dyn Tokenizer,
+) -> usize {
+    estimate_plan_step_internal(graph, bodies, step, tokenizer, true)
 }
 
 fn estimate_plan_step_with_bodies(
@@ -992,6 +1588,16 @@ fn estimate_plan_step_with_bodies(
     bodies: &BTreeMap<String, BodyRecord>,
     step: &PlanStep,
     tokenizer: &dyn Tokenizer,
+) -> usize {
+    estimate_plan_step_internal(graph, bodies, step, tokenizer, false)
+}
+
+fn estimate_plan_step_internal(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    step: &PlanStep,
+    tokenizer: &dyn Tokenizer,
+    exact_full: bool,
 ) -> usize {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
@@ -1007,11 +1613,20 @@ fn estimate_plan_step_with_bodies(
     for id in &step.node_ids {
         if let Some(node) = nodes_by_id.get(id.as_str()) {
             match representations.get(id.as_str()) {
-                Some(representation) if representation.representation != "full" => {
-                    cost +=
-                        representation_node_cost(graph, node, bodies, representation, tokenizer);
+                Some(representation) => {
+                    cost += representation_node_cost_with_model(
+                        graph,
+                        node,
+                        bodies,
+                        representation,
+                        tokenizer,
+                        exact_full,
+                    );
                 }
-                _ => {
+                None if exact_full => {
+                    cost += full_node_cost_exact(node, bodies, tokenizer);
+                }
+                None => {
                     cost += node.token_count + NODE_RENDER_OVERHEAD_TOKENS;
                 }
             }
@@ -1063,6 +1678,9 @@ fn estimate_plan_step_with_bodies(
     }
     for line in render_edge_lines(graph, &step.top_edges, false) {
         cost += tokenizer.count_tokens(&line);
+    }
+    if !step.leaf_step_ids.is_empty() {
+        cost += tokenizer.count_tokens(&reduce_leaf_extra_text(&step.leaf_step_ids));
     }
     cost
 }

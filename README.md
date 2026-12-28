@@ -12,7 +12,9 @@ generation step (not part of v1) would be non-deterministic.
 
 v1 implements: SQLite extraction store (`nodes`, `edges`, `bodies`, `meta`),
 deterministic noise tagging, Tarjan SCC condensation, structural relevance
-scoring, budget planner modes `full` / `slice` / `skeleton`, and canonical
+scoring, budget planner modes `full` / `slice` / `skeleton` / `map-reduce`
+(plus an automatic selector), deterministic digest fallback for oversized
+function bodies, and canonical
 Handlebars prompt rendering with a top-level trust notice, compact inline JSON
 quoting for single-line untrusted symbols/strings/assumptions (including
 strings with only an optional trailing newline), and escaped
@@ -33,13 +35,16 @@ against a caller-supplied `--store` directory. The normalized extraction can
 also be exercised offline with recorded JSON via `--fixture`, which is what CI
 and unit/integration tests use.
 
-Out of scope for v1: `map_reduce`, Joern integration, and live LLM API calls.
+Out of scope for v1: Joern integration and live LLM API calls. `map-reduce`
+planning is deterministic and offline: it emits leaf prompts plus a final
+`prompt-reduce.md` synthesis prompt with explicit `depends_on` edges and leaf
+summary slots.
 
 ## CLI
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed entry|<id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--seed entry|<id>]... [--mode auto|full|slice|skeleton|map-reduce] --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--fixture <json>]
 program2prompt inspect --db <path>
 ```
 
@@ -47,7 +52,15 @@ program2prompt inspect --db <path>
   pinned `zword` executable (`--zword`, default `zword`) using `--store`
   (default `.zword`).
 - `build`: runs extract → graph → plan → render and writes `graph.json`,
-  `plan.json`, and `prompt-001.md` into `--out`.
+  `plan.json`, and prompt files into `--out`.
+- `--mode` (default `auto`): `auto` selects `full`, `slice`, or `skeleton`
+  from budget and seeds. Explicit `full`, `slice`, `skeleton`, and `map-reduce`
+  modes are also available. `map-reduce` packs app-function SCCs in reverse
+  topological order into deterministic leaf prompts (`prompt-001.md`, ...)
+  each within `--budget`, then emits `prompt-reduce.md` last with inter-batch
+  edges, leaf summary slots/JSON schema, and `depends_on` edges in `plan.json`.
+  Oversized bodies use compact deterministic digests when they fit; if even a
+  digest cannot fit, map-reduce fails naming the minimum budget.
 - `--seed entry`: resolves all entrypoints deterministically to app functions:
   entrypoints with outgoing `entry_callback` edges resolve to their app targets
   (e.g. `_start` → `main` on both stripped and symbol-rich binaries), otherwise

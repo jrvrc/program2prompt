@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -57,6 +58,88 @@ fn run_build(
     out_dir: &Path,
 ) -> Output {
     run_build_with_jobs(input, fixture, budget, seeds, out_dir, 4)
+}
+
+fn run_build_mode(
+    input: &Path,
+    fixture: &Path,
+    budget: usize,
+    seeds: &[&str],
+    mode: &str,
+    out_dir: &Path,
+) -> Output {
+    let mut cmd = Command::new(binary_path());
+    cmd.arg("build")
+        .arg(input)
+        .arg("--budget")
+        .arg(budget.to_string())
+        .arg("--mode")
+        .arg(mode)
+        .arg("--out")
+        .arg(out_dir)
+        .arg("--fixture")
+        .arg(fixture)
+        .arg("--jobs")
+        .arg("4");
+    for seed in seeds {
+        cmd.arg("--seed").arg(seed);
+    }
+    cmd.output().expect("run program2prompt build")
+}
+
+fn prompt_files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("prompt-") && name.ends_with(".md"))
+        .collect();
+    names.sort();
+    names
+}
+
+fn assert_acyclic_steps(plan: &Plan) {
+    let known: BTreeSet<&str> = plan
+        .steps
+        .iter()
+        .map(|step| step.step_id.as_str())
+        .collect();
+    let mut dependency_map: BTreeMap<&str, &[String]> = BTreeMap::new();
+    for step in &plan.steps {
+        for dep in &step.depends_on {
+            assert!(
+                known.contains(dep.as_str()),
+                "step {} depends on unknown step {dep}",
+                step.step_id
+            );
+        }
+        dependency_map.insert(step.step_id.as_str(), &step.depends_on);
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mark {
+        Unvisited,
+        Visiting,
+        Visited,
+    }
+    fn visit<'a>(
+        id: &'a str,
+        deps: &BTreeMap<&'a str, &'a [String]>,
+        marks: &mut BTreeMap<&'a str, Mark>,
+    ) {
+        match marks.get(id).copied().unwrap_or(Mark::Unvisited) {
+            Mark::Visited => return,
+            Mark::Visiting => panic!("step dependency graph contains a cycle at {id}"),
+            Mark::Unvisited => {}
+        }
+        marks.insert(id, Mark::Visiting);
+        for dep in deps.get(id).copied().unwrap_or(&[]) {
+            visit(dep.as_str(), deps, marks);
+        }
+        marks.insert(id, Mark::Visited);
+    }
+    let mut marks: BTreeMap<&str, Mark> = BTreeMap::new();
+    for id in dependency_map.keys().copied() {
+        visit(id, &dependency_map, &mut marks);
+    }
 }
 
 fn assert_success(output: &Output) {
@@ -224,6 +307,154 @@ fn mode_selection_full_slice_skeleton() {
     assert!(!skeleton_plan.steps[0].export_ids.is_empty());
     assert!(!skeleton_plan.steps[0].import_groups.is_empty());
     assert!(!skeleton_plan.steps[0].key_string_ids.is_empty());
+}
+
+#[test]
+fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-map-reduce-binary");
+    let fixture = fixture_path("large.json");
+    let budget = 2000;
+
+    for dir_name in ["mr-a", "mr-b"] {
+        let output = run_build_mode(
+            &input,
+            &fixture,
+            budget,
+            &[],
+            "map-reduce",
+            &temp.path().join(dir_name),
+        );
+        assert_success(&output);
+    }
+    let first = temp.path().join("mr-a");
+    let second = temp.path().join("mr-b");
+    let first_files = prompt_files(&first);
+    let second_files = prompt_files(&second);
+    assert_eq!(first_files, second_files);
+    assert!(first_files.contains(&"prompt-reduce.md".to_string()));
+    assert!(first_files.len() > 2);
+    for name in std::iter::once("graph.json".to_string())
+        .chain(std::iter::once("plan.json".to_string()))
+        .chain(first_files.iter().cloned())
+    {
+        assert_eq!(
+            sha256_hex(&read(&first.join(&name))),
+            sha256_hex(&read(&second.join(&name))),
+            "{name} differs between identical map-reduce runs"
+        );
+    }
+
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.mode, "map-reduce");
+    assert_eq!(plan.tool.prompt_template_version, "4");
+    assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
+    assert!(plan.steps.len() > 2);
+    assert_eq!(plan.steps.last().unwrap().step_id, "reduce");
+    let leaves = &plan.steps[..plan.steps.len() - 1];
+    let leaf_ids: Vec<String> = leaves.iter().map(|step| step.step_id.clone()).collect();
+    assert_eq!(
+        leaf_ids,
+        (1..=leaves.len())
+            .map(|n| format!("{n:03}"))
+            .collect::<Vec<_>>()
+    );
+    assert!(leaves.iter().any(|step| !step.depends_on.is_empty()));
+    let reduce = plan.steps.last().unwrap();
+    assert_eq!(reduce.depends_on, leaf_ids);
+    assert_eq!(reduce.leaf_step_ids, leaf_ids);
+
+    for step in &plan.steps {
+        assert!(
+            step.estimated_tokens <= plan.budget,
+            "step {} estimated {} > budget {}",
+            step.step_id,
+            step.estimated_tokens,
+            plan.budget
+        );
+        let file_name = format!("prompt-{}.md", step.step_id);
+        let prompt = fs::read_to_string(first.join(&file_name)).unwrap();
+        let actual_tokens = DeterministicTokenizer.count_tokens(&prompt);
+        assert!(
+            actual_tokens <= plan.budget,
+            "{file_name} actual {actual_tokens} > budget {}",
+            plan.budget
+        );
+        assert!(prompt.contains("prompt_template: `4`"));
+        assert!(prompt.contains(&plan.tool.prompt_template_sha256));
+    }
+    assert_acyclic_steps(&plan);
+
+    let graph: Graph =
+        serde_json::from_str(&fs::read_to_string(first.join("graph.json")).unwrap()).unwrap();
+    let all_app: BTreeSet<String> = graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == "function" && node.noise == "app")
+        .map(|node| node.id.clone())
+        .collect();
+    let mut leaf_nodes = BTreeSet::new();
+    for leaf in leaves {
+        for id in &leaf.node_ids {
+            assert!(
+                leaf_nodes.insert(id.clone()),
+                "function {id} appears in more than one map-reduce leaf"
+            );
+        }
+        assert!(
+            leaf.representations
+                .iter()
+                .all(|rep| matches!(rep.representation.as_str(), "full" | "digest" | "stub")),
+            "unexpected representation in leaf {}",
+            leaf.step_id
+        );
+    }
+    assert_eq!(leaf_nodes, all_app);
+
+    let reduce_prompt = fs::read_to_string(first.join("prompt-reduce.md")).unwrap();
+    assert!(reduce_prompt.contains("## Leaf summary slots"));
+    for field in [
+        "\"step_id\"",
+        "\"summary\"",
+        "\"behaviors\"",
+        "\"key_calls\"",
+        "\"uncertainties\"",
+        "\"cited_ids\"",
+    ] {
+        assert!(
+            reduce_prompt.contains(field),
+            "reduce prompt missing schema field {field}"
+        );
+    }
+    for leaf_id in &leaf_ids {
+        assert!(reduce_prompt.contains(&format!(
+            "<leaf_summary step_id=\"{leaf_id}\">PENDING_COMPACT_JSON_LEAF_SUMMARY</leaf_summary>"
+        )));
+    }
+    assert!(!reduce.entrypoint_ids.is_empty());
+    assert!(!reduce.import_groups.is_empty());
+    assert!(!reduce.key_string_ids.is_empty());
+    assert!(!reduce.edges.is_empty());
+}
+
+#[test]
+fn map_reduce_fails_with_clear_minimum_budget_when_digest_cannot_fit() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-map-reduce-min-budget");
+    let output = run_build_mode(
+        &input,
+        &fixture_path("large.json"),
+        10,
+        &[],
+        "map-reduce",
+        &temp.path().join("too-small"),
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("minimum budget"), "stderr was: {stderr}");
+    assert!(stderr.contains("fn:"), "stderr was: {stderr}");
+    assert!(!temp.path().join("too-small").exists());
 }
 
 #[test]
@@ -602,6 +833,10 @@ fn missing_zword_binary_fails_clearly() {
     assert!(stderr.contains("docs/zword-cli.md"));
 }
 
+fn render_template_sha256() -> String {
+    sha256_hex(include_bytes!("../src/render/prompt.hbs"))
+}
+
 fn zword_fixture_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -715,7 +950,7 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
 
     let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("zword_version: `0.2.6`"));
-    assert!(prompt.contains("prompt_template: `3`"));
+    assert!(prompt.contains("prompt_template: `4`"));
     assert!(prompt.contains("[status: partial]"));
     assert!(!prompt.contains("[partial]"));
     assert!(!prompt.contains("[status: partial] [partial]"));

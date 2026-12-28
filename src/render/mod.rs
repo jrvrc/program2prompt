@@ -10,11 +10,23 @@ use crate::plan::{Plan, PlanEdge, PlanStep};
 use crate::tokenizer::Tokenizer;
 use crate::util::sha256_hex;
 
-pub const PROMPT_TEMPLATE_VERSION: &str = "3";
+pub const PROMPT_TEMPLATE_VERSION: &str = "4";
 pub const PROMPT_TEMPLATE: &str = include_str!("prompt.hbs");
 
 pub fn prompt_template_sha256() -> String {
     sha256_hex(PROMPT_TEMPLATE.as_bytes())
+}
+
+pub(crate) fn reduce_leaf_extra_text(leaf_step_ids: &[String]) -> String {
+    let mut out = String::from(
+        "## Leaf summary slots\nReturn one compact JSON object for every leaf step, replacing each placeholder. Required leaf-summary schema:\n`{\"step_id\":\"<leaf step id>\",\"summary\":\"<concise behavior summary>\",\"behaviors\":[\"<behavior>\"],\"key_calls\":[\"<callee id or description>\"],\"uncertainties\":[\"<uncertainty>\"],\"cited_ids\":[\"fn:0x... or imp:... or str:0x... or glb:...\"]}`\n",
+    );
+    for step_id in leaf_step_ids {
+        out.push_str(&format!(
+            "- Leaf step `{step_id}` slot: `<leaf_summary step_id=\"{step_id}\">PENDING_COMPACT_JSON_LEAF_SUMMARY</leaf_summary>`\n"
+        ));
+    }
+    out
 }
 
 /// Escape untrusted binary-derived text so it cannot terminate or inject the
@@ -175,6 +187,8 @@ struct PromptCtx {
     top_edges: Vec<String>,
     has_edge_stubs: bool,
     edge_stubs: Vec<String>,
+    has_leaf_slots: bool,
+    leaf_slots: Vec<String>,
     has_bodies: bool,
     bodies: Vec<BodyCtx>,
 }
@@ -590,6 +604,8 @@ fn build_step_context(
         });
     }
 
+    let leaf_slots: Vec<String> = step.leaf_step_ids.clone();
+
     Ok(PromptCtx {
         binary_sha256: plan.binary.sha256.clone(),
         binary_name_inline: quote_untrusted_inline(&plan.binary.name),
@@ -620,6 +636,8 @@ fn build_step_context(
         top_edges,
         has_edge_stubs: !edge_stubs.is_empty(),
         edge_stubs,
+        has_leaf_slots: !leaf_slots.is_empty(),
+        leaf_slots,
         has_bodies: !body_contexts.is_empty(),
         bodies: body_contexts,
     })
