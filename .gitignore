@@ -4,6 +4,10 @@
 *.db-shm
 *.db-wal
 /out/
+prompt-*.md
+prompt-reduce.md
+graph.json
+plan.json
 .zword/
 .DS_Store
 .env
