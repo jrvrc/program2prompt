@@ -8,10 +8,12 @@ use crate::db::BodyRecord;
 use crate::graph::imports::{classify_import, IMPORT_CATEGORIES};
 use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
 use crate::render::{
-    build_digest_body, decompiled_body_line_count, quote_untrusted_inline, reduce_leaf_extra_text,
-    render_edge_lines, render_stub_body, render_untrusted_value, split_zword_headers,
+    build_digest_body, decompiled_body_line_count, digest_counts, quote_untrusted_inline,
+    reduce_leaf_extra_text, render_edge_lines, render_stub_body, render_untrusted_value,
+    split_zword_headers,
 };
 use crate::tokenizer::Tokenizer;
+use crate::util::sha256_hex;
 
 const PRUNING_SUMMARY_RESERVE_TOKENS: usize = 64;
 const BASE_PROMPT_OVERHEAD_TOKENS: usize = 256 + PRUNING_SUMMARY_RESERVE_TOKENS;
@@ -53,8 +55,16 @@ pub struct ImportGroup {
 pub struct PlanRepresentation {
     pub id: String,
     pub representation: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt_lines: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_callee_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_string_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1108,6 +1118,10 @@ fn full_representation(id: &str) -> PlanRepresentation {
         id: id.to_string(),
         representation: "full".to_string(),
         excerpt_lines: None,
+        estimated_tokens: None,
+        digest_sha256: None,
+        digest_callee_count: None,
+        digest_string_count: None,
     }
 }
 
@@ -1255,6 +1269,10 @@ fn select_representation_for_allowance(
             id: node.id.clone(),
             representation: "digest".to_string(),
             excerpt_lines: Some(lines),
+            estimated_tokens: None,
+            digest_sha256: None,
+            digest_callee_count: None,
+            digest_string_count: None,
         });
     }
     if stub_node_cost(node, bodies, tokenizer) <= allowance {
@@ -1262,6 +1280,10 @@ fn select_representation_for_allowance(
             id: node.id.clone(),
             representation: "stub".to_string(),
             excerpt_lines: None,
+            estimated_tokens: None,
+            digest_sha256: None,
+            digest_callee_count: None,
+            digest_string_count: None,
         });
     }
     None
@@ -1335,6 +1357,7 @@ pub fn build_plan_with_options(
         plan.focus_categories = focus_categories;
         plan.sinks = requested_sinks;
         finalize_pruning_accounting(&mut plan, graph, &focus);
+        enrich_representation_metadata(graph, bodies, tokenizer, &mut plan);
         return Ok(plan);
     }
 
@@ -1410,6 +1433,7 @@ pub fn build_plan_with_options(
         steps: vec![step],
     };
     finalize_pruning_accounting(&mut plan, graph, &focus);
+    enrich_representation_metadata(graph, bodies, tokenizer, &mut plan);
     Ok(plan)
 }
 
@@ -1653,6 +1677,10 @@ fn compact_representation_for_allowance(
         id: node.id.clone(),
         representation: "digest".to_string(),
         excerpt_lines: Some(0),
+        estimated_tokens: None,
+        digest_sha256: None,
+        digest_callee_count: None,
+        digest_string_count: None,
     };
     if digest_node_cost(graph, node, bodies, 0, tokenizer) <= allowance {
         candidates.push(digest);
@@ -1661,6 +1689,10 @@ fn compact_representation_for_allowance(
         id: node.id.clone(),
         representation: "stub".to_string(),
         excerpt_lines: None,
+        estimated_tokens: None,
+        digest_sha256: None,
+        digest_callee_count: None,
+        digest_string_count: None,
     };
     if stub_node_cost(node, bodies, tokenizer) <= allowance {
         candidates.push(stub);
@@ -2516,6 +2548,10 @@ fn build_map_leaf_step(
                 id: id.clone(),
                 representation: "digest".to_string(),
                 excerpt_lines: Some(0),
+                estimated_tokens: None,
+                digest_sha256: None,
+                digest_callee_count: None,
+                digest_string_count: None,
             }
         };
         minimal.insert(id.clone(), rep);
@@ -2630,6 +2666,38 @@ fn trim_reduce_step_to_budget(
             bail!(
                 "map-reduce budget {original_budget} is too small for the reduce prompt: minimum budget is {min_budget} tokens"
             );
+        }
+    }
+}
+
+fn enrich_representation_metadata(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    tokenizer: &dyn Tokenizer,
+    plan: &mut Plan,
+) {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    for step in &mut plan.steps {
+        for rep in &mut step.representations {
+            let Some(node) = nodes_by_id.get(rep.id.as_str()) else {
+                continue;
+            };
+            rep.estimated_tokens = Some(representation_node_cost(
+                graph, node, bodies, rep, tokenizer,
+            ));
+            if rep.representation == "digest" {
+                let body_text = body_text_for_digest(bodies.get(&rep.id));
+                let digest =
+                    build_digest_body(graph, node, &body_text, rep.excerpt_lines.unwrap_or(0));
+                rep.digest_sha256 = Some(sha256_hex(digest.as_bytes()));
+                let (callee_count, string_count) = digest_counts(graph, node);
+                rep.digest_callee_count = Some(callee_count);
+                rep.digest_string_count = Some(string_count);
+            }
         }
     }
 }

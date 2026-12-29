@@ -402,6 +402,13 @@ fn digest_callee_lines(graph: &Graph, node: &GraphNode) -> Vec<String> {
     lines.into_iter().collect()
 }
 
+pub(crate) fn digest_counts(graph: &Graph, node: &GraphNode) -> (usize, usize) {
+    (
+        digest_callee_lines(graph, node).len(),
+        digest_string_lines(graph, node).len(),
+    )
+}
+
 fn digest_string_lines(graph: &Graph, node: &GraphNode) -> Vec<String> {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes

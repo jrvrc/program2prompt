@@ -84,7 +84,7 @@ program2prompt diff ./left/graph.json ./right/graph.json \
   --kind graph --format json
 ```
 
-`--kind auto|graph|plan` (default `auto`), `--format json|text` (default `json`), `--exit-code` exits `1` when differences exist and `0` when identical. Without `--exit-code`, `diff` exits `0` after reporting.
+`--kind auto|graph|plan` (default `auto`), `--format json|text` (default `json`), `--exit-code` exits `1` when differences exist and `0` when identical. Without `--exit-code`, `diff` exits `0` after reporting. Changed digests show excerpt-line, estimated-token, callee/string count deltas and short digest hash changes in text and structured fields in JSON.
 
 ### 5. Large binary whole-program pass → `map-reduce` + `pack-reduce`
 

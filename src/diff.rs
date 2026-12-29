@@ -112,6 +112,14 @@ pub struct RepresentationEntry {
     pub representation: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt_lines: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_tokens: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest_callee_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest_string_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -123,6 +131,32 @@ pub struct RepresentationChange {
     pub from_excerpt_lines: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to_excerpt_lines: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt_lines_delta: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_estimated_tokens: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_estimated_tokens: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_tokens_delta: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_digest_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_digest_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest_sha256_changed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_digest_callee_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_digest_callee_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest_callee_count_delta: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_digest_string_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_digest_string_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest_string_count_delta: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -436,11 +470,19 @@ fn plan_representations(plan: &Plan) -> BTreeMap<String, RepresentationEntry> {
                     id: id.clone(),
                     representation: entry.representation.clone(),
                     excerpt_lines: entry.excerpt_lines,
+                    estimated_tokens: entry.estimated_tokens,
+                    digest_sha256: entry.digest_sha256.clone(),
+                    digest_callee_count: entry.digest_callee_count,
+                    digest_string_count: entry.digest_string_count,
                 })
                 .unwrap_or_else(|| RepresentationEntry {
                     id: id.clone(),
                     representation: "full".to_string(),
                     excerpt_lines: None,
+                    estimated_tokens: None,
+                    digest_sha256: None,
+                    digest_callee_count: None,
+                    digest_string_count: None,
                 });
             representations
                 .entry(id.clone())
@@ -532,6 +574,10 @@ fn plan_metadata_fields(plan: &Plan) -> Result<BTreeMap<String, Value>> {
     Ok(fields)
 }
 
+fn delta_i64(from: Option<usize>, to: Option<usize>) -> Option<i64> {
+    Some(to? as i64 - from? as i64)
+}
+
 pub fn diff_plans(left: &Plan, right: &Plan) -> PlanDiff {
     let left_fields = plan_metadata_fields(left).unwrap_or_default();
     let right_fields = plan_metadata_fields(right).unwrap_or_default();
@@ -568,15 +614,43 @@ pub fn diff_plans(left: &Plan, right: &Plan) -> PlanDiff {
         match left_reps.get(id) {
             None => added_representations.push(right_entry.clone()),
             Some(left_entry) => {
-                if left_entry.representation != right_entry.representation
-                    || left_entry.excerpt_lines != right_entry.excerpt_lines
-                {
+                if left_entry != right_entry {
+                    let excerpt_lines_delta =
+                        delta_i64(left_entry.excerpt_lines, right_entry.excerpt_lines);
+                    let estimated_tokens_delta =
+                        delta_i64(left_entry.estimated_tokens, right_entry.estimated_tokens);
+                    let digest_sha256_changed =
+                        match (&left_entry.digest_sha256, &right_entry.digest_sha256) {
+                            (Some(left_hash), Some(right_hash)) => Some(left_hash != right_hash),
+                            _ => None,
+                        };
+                    let digest_callee_count_delta = delta_i64(
+                        left_entry.digest_callee_count,
+                        right_entry.digest_callee_count,
+                    );
+                    let digest_string_count_delta = delta_i64(
+                        left_entry.digest_string_count,
+                        right_entry.digest_string_count,
+                    );
                     changed_representations.push(RepresentationChange {
                         id: id.clone(),
                         from: left_entry.representation.clone(),
                         to: right_entry.representation.clone(),
                         from_excerpt_lines: left_entry.excerpt_lines,
                         to_excerpt_lines: right_entry.excerpt_lines,
+                        excerpt_lines_delta,
+                        from_estimated_tokens: left_entry.estimated_tokens,
+                        to_estimated_tokens: right_entry.estimated_tokens,
+                        estimated_tokens_delta,
+                        from_digest_sha256: left_entry.digest_sha256.clone(),
+                        to_digest_sha256: right_entry.digest_sha256.clone(),
+                        digest_sha256_changed,
+                        from_digest_callee_count: left_entry.digest_callee_count,
+                        to_digest_callee_count: right_entry.digest_callee_count,
+                        digest_callee_count_delta,
+                        from_digest_string_count: left_entry.digest_string_count,
+                        to_digest_string_count: right_entry.digest_string_count,
+                        digest_string_count_delta,
                     });
                 }
             }
@@ -785,10 +859,67 @@ fn plan_diff_text(diff: &PlanDiff) -> String {
             diff.changed_representations.len()
         ));
         for change in &diff.changed_representations {
-            lines.push(format!(
-                "  ~ `{}`: {} -> {}",
-                change.id, change.from, change.to
-            ));
+            let mut details = Vec::new();
+            if let (Some(from), Some(to)) = (change.from_excerpt_lines, change.to_excerpt_lines) {
+                if change.from == "digest" || change.to == "digest" {
+                    let delta = change
+                        .excerpt_lines_delta
+                        .unwrap_or(to as i64 - from as i64);
+                    details.push(format!("excerpt_lines {from} -> {to} (delta {delta:+})"));
+                }
+            }
+            if let (Some(from), Some(to)) =
+                (change.from_estimated_tokens, change.to_estimated_tokens)
+            {
+                let delta = change
+                    .estimated_tokens_delta
+                    .unwrap_or(to as i64 - from as i64);
+                details.push(format!("est_tokens {from} -> {to} (delta {delta:+})"));
+            }
+            if let (Some(from), Some(to)) = (
+                change.from_digest_callee_count,
+                change.to_digest_callee_count,
+            ) {
+                let delta = change
+                    .digest_callee_count_delta
+                    .unwrap_or(to as i64 - from as i64);
+                details.push(format!("callees {from} -> {to} (delta {delta:+})"));
+            }
+            if let (Some(from), Some(to)) = (
+                change.from_digest_string_count,
+                change.to_digest_string_count,
+            ) {
+                let delta = change
+                    .digest_string_count_delta
+                    .unwrap_or(to as i64 - from as i64);
+                details.push(format!("strings {from} -> {to} (delta {delta:+})"));
+            }
+            if change.digest_sha256_changed == Some(true) {
+                if let (Some(from), Some(to)) = (
+                    change.from_digest_sha256.as_deref(),
+                    change.to_digest_sha256.as_deref(),
+                ) {
+                    details.push(format!(
+                        "digest_sha256 {} -> {}",
+                        &from[..from.len().min(12)],
+                        &to[..to.len().min(12)]
+                    ));
+                }
+            }
+            if details.is_empty() {
+                lines.push(format!(
+                    "  ~ `{}`: {} -> {}",
+                    change.id, change.from, change.to
+                ));
+            } else {
+                lines.push(format!(
+                    "  ~ `{}`: {} -> {} [{}]",
+                    change.id,
+                    change.from,
+                    change.to,
+                    details.join(", ")
+                ));
+            }
         }
     }
     push_edges(&mut lines, "added_edges", &diff.added_edges, '+');
@@ -907,6 +1038,10 @@ mod tests {
                     id: "fn:0x1".to_string(),
                     representation: "full".to_string(),
                     excerpt_lines: None,
+                    estimated_tokens: None,
+                    digest_sha256: None,
+                    digest_callee_count: None,
+                    digest_string_count: None,
                 }],
                 estimated_tokens: 900,
                 depends_on: Vec::new(),
@@ -999,5 +1134,57 @@ mod tests {
         assert_eq!(diff.changed_representations[0].to, "digest");
         assert_eq!(diff.removed_edges.len(), 1);
         assert_eq!(diff.added_edge_stubs.len(), 1);
+    }
+
+    #[test]
+    fn changed_digests_report_meaningful_deltas_in_text_and_json() {
+        let left = plan_fixture();
+        let mut right = plan_fixture();
+        right.steps[0].representations[0] = PlanRepresentation {
+            id: "fn:0x1".to_string(),
+            representation: "digest".to_string(),
+            excerpt_lines: Some(80),
+            estimated_tokens: Some(900),
+            digest_sha256: Some(
+                "1111111111111111111111111111111111111111111111111111111111111111".to_string(),
+            ),
+            digest_callee_count: Some(4),
+            digest_string_count: Some(2),
+        };
+        let mut left = left;
+        left.steps[0].representations[0] = PlanRepresentation {
+            id: "fn:0x1".to_string(),
+            representation: "digest".to_string(),
+            excerpt_lines: Some(120),
+            estimated_tokens: Some(1250),
+            digest_sha256: Some(
+                "2222222222222222222222222222222222222222222222222222222222222222".to_string(),
+            ),
+            digest_callee_count: Some(3),
+            digest_string_count: Some(1),
+        };
+        let diff = diff_plans(&left, &right);
+        let change = &diff.changed_representations[0];
+        assert_eq!(change.excerpt_lines_delta, Some(-40));
+        assert_eq!(change.estimated_tokens_delta, Some(-350));
+        assert_eq!(change.digest_callee_count_delta, Some(1));
+        assert_eq!(change.digest_string_count_delta, Some(1));
+        assert_eq!(change.digest_sha256_changed, Some(true));
+        let text = DiffOutput::Plan(diff.clone()).to_text();
+        assert!(text.contains("excerpt_lines 120 -> 80 (delta -40)"));
+        assert!(text.contains("est_tokens 1250 -> 900 (delta -350)"));
+        assert!(text.contains("callees 3 -> 4 (delta +1)"));
+        assert!(text.contains("strings 1 -> 2 (delta +1)"));
+        assert!(text.contains("digest_sha256 222222222222 -> 111111111111"));
+        let json = DiffOutput::Plan(diff).to_json_string().unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let changed = &value["changed_representations"][0];
+        assert_eq!(changed["excerpt_lines_delta"], -40);
+        assert_eq!(changed["estimated_tokens_delta"], -350);
+        assert_eq!(changed["digest_callee_count_delta"], 1);
+        assert_eq!(changed["digest_string_count_delta"], 1);
+        assert_eq!(changed["digest_sha256_changed"], true);
+        assert_eq!(changed["from_digest_sha256"], "2".repeat(64));
+        assert_eq!(changed["to_digest_sha256"], "1".repeat(64));
     }
 }

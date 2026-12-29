@@ -583,6 +583,14 @@ added_edges (31):
   ...
 ```
 
+Changed digest representations are no longer reported as bare
+`digest -> digest`: when recorded in `plan.json`, text output includes excerpt
+line deltas, estimated token deltas, digest callee/string count deltas, and
+short deterministic digest SHA-256 changes (for example `excerpt_lines 120 ->
+80 (delta -40), est_tokens 1250 -> 900 (delta -350), callees 3 -> 4 (delta
++1), strings 1 -> 2 (delta +1), digest_sha256 222222222222 -> 111111111111`),
+and JSON output exposes the same fields on `changed_representations`.
+
 Graph diffs report sorted added/removed nodes and edges, status changes
 (`complete` <-> `partial`), category and noise/classification changes, all
 other changed node fields, and top-level metadata/SCC changes. Plan diffs
@@ -687,7 +695,9 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `alternate_dag_paths_kind: "condensation_dag"`, and
   `alternate_dag_paths_cap`).
   Each step records `step_id`, `title`, `node_ids`, `representations` (`full`,
-  `digest` with `excerpt_lines`, or `stub`), `estimated_tokens`, `depends_on`,
+  `digest` with `excerpt_lines`, or `stub`; each entry also records its
+  `estimated_tokens`, and digests include `digest_sha256`,
+  `digest_callee_count`, and `digest_string_count`), `estimated_tokens`, `depends_on`,
   `leaf_step_ids` (map-reduce reduce step), `entrypoint_ids`, `export_ids`,
   `import_groups`, `key_string_ids`, `edges`, `edge_stubs`, `top_edges`, and
   `hub_node_ids`.

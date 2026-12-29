@@ -1724,6 +1724,87 @@ fn diff_command_reports_identical_and_modified_graphs_and_plans() {
 }
 
 #[test]
+fn diff_reports_changed_digest_deltas_in_text_and_json() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-digest-diff-binary");
+    let fixture = fixture_path("digest-adversarial.json");
+    let high_out = temp.path().join("digest-high");
+    let low_out = temp.path().join("digest-low");
+    for (out, budget) in [(&high_out, 1400usize), (&low_out, 1100usize)] {
+        let output = run_build_with_extra_args(
+            &input,
+            &fixture,
+            budget,
+            &["--mode", "slice", "--seed", "entry"],
+            out,
+        );
+        assert_success(&output);
+    }
+    let high: Plan =
+        serde_json::from_str(&fs::read_to_string(high_out.join("plan.json")).unwrap()).unwrap();
+    let low: Plan =
+        serde_json::from_str(&fs::read_to_string(low_out.join("plan.json")).unwrap()).unwrap();
+    let high_rep = high.steps[0]
+        .representations
+        .iter()
+        .find(|rep| rep.id == "fn:0x401000" && rep.representation == "digest")
+        .expect("high digest");
+    let low_rep = low.steps[0]
+        .representations
+        .iter()
+        .find(|rep| rep.id == "fn:0x401000" && rep.representation == "digest")
+        .expect("low digest");
+    assert_ne!(high_rep.excerpt_lines, low_rep.excerpt_lines);
+    assert!(high_rep.estimated_tokens.is_some());
+    assert!(low_rep.estimated_tokens.is_some());
+    assert_ne!(high_rep.digest_sha256, low_rep.digest_sha256);
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(high_out.join("plan.json"))
+        .arg(low_out.join("plan.json"))
+        .arg("--format")
+        .arg("text")
+        .arg("--exit-code")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("fn:0x401000"))
+        .expect("digest change line");
+    assert!(line.contains("digest -> digest"), "line was: {line}");
+    assert!(line.contains("excerpt_lines"), "line was: {line}");
+    assert!(line.contains("delta"), "line was: {line}");
+    assert!(line.contains("est_tokens"), "line was: {line}");
+    assert!(line.contains("digest_sha256"), "line was: {line}");
+    assert_ne!(line.trim(), "~ `fn:0x401000`: digest -> digest");
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(high_out.join("plan.json"))
+        .arg(low_out.join("plan.json"))
+        .arg("--format")
+        .arg("json")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let change = json["changed_representations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["id"] == "fn:0x401000")
+        .expect("digest change in json");
+    assert!(change["excerpt_lines_delta"].is_i64());
+    assert!(change["estimated_tokens_delta"].is_i64());
+    assert!(change["digest_sha256_changed"].is_boolean());
+    assert!(change["from_digest_sha256"].is_string());
+    assert!(change["to_digest_sha256"].is_string());
+}
+
+#[test]
 fn pack_reduce_validates_schema_citations_fencing_and_budget() {
     let temp = TempDir::new().unwrap();
     let input = write_input_binary(temp.path(), "synthetic-pack-reduce-binary");
