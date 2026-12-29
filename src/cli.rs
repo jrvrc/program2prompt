@@ -50,6 +50,23 @@ impl From<BuildMode> for plan::PlanMode {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum BuildStyleArg {
+    Code,
+    Spec,
+    Hybrid,
+}
+
+impl From<BuildStyleArg> for plan::PromptStyle {
+    fn from(style: BuildStyleArg) -> Self {
+        match style {
+            BuildStyleArg::Code => plan::PromptStyle::Code,
+            BuildStyleArg::Spec => plan::PromptStyle::Spec,
+            BuildStyleArg::Hybrid => plan::PromptStyle::Hybrid,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum DirectionArg {
     Forward,
     Backward,
@@ -144,6 +161,9 @@ enum Commands {
         /// Planning mode: auto, full, slice, skeleton, or map-reduce.
         #[arg(long, value_enum, default_value_t = BuildMode::Auto)]
         mode: BuildMode,
+        /// Prompt style: code (default), compact spec, or hybrid spec header + code.
+        #[arg(long, value_enum, default_value_t = BuildStyleArg::Code)]
+        style: BuildStyleArg,
         /// Slice expansion direction: forward, backward, or both.
         #[arg(long, value_enum, default_value_t = DirectionArg::Forward)]
         direction: DirectionArg,
@@ -489,6 +509,7 @@ pub fn run() -> Result<()> {
             reduce_budget,
             seeds,
             mode,
+            style,
             direction,
             focus_categories,
             sinks,
@@ -518,6 +539,7 @@ pub fn run() -> Result<()> {
                 focus_categories,
                 sinks,
                 reduce_budget,
+                style: style.into(),
             },
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),

@@ -86,7 +86,7 @@ fn standard_patterns() -> Vec<Pattern> {
     u32_patterns(
         &mut patterns,
         "crc32_ieee_802_3",
-        "IEEE 802.3 CRC-32 normal (MSB-first) polynomial",
+        "IEEE 802.3 CRC-32 normal (MSB-first) polynomial (reflected equivalent 0xedb88320)",
         0x04C1_1DB7,
         true,
     );
@@ -104,7 +104,7 @@ fn standard_patterns() -> Vec<Pattern> {
     raw_pattern(
         &mut patterns,
         "crc32_ieee_802_3",
-        "IEEE 802.3 CRC-32 standard normal table prefix (4 entries, LE)",
+        "IEEE 802.3 CRC-32 standard normal table prefix (4 entries, LE; reflected equivalent 0xedb88320)",
         "table-prefix-normal-4",
         "le",
         &[

@@ -177,6 +177,8 @@ impl PruningAccounting {
 pub struct Plan {
     pub schema_version: u32,
     pub mode: String,
+    #[serde(default = "default_prompt_style")]
+    pub style: String,
     pub binary: BinaryInfo,
     pub tool: ToolInfo,
     pub budget: usize,
@@ -199,6 +201,10 @@ pub struct Plan {
 
 fn default_direction() -> String {
     "forward".to_string()
+}
+
+fn default_prompt_style() -> String {
+    "code".to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +233,32 @@ impl PlanDirection {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PromptStyle {
+    #[default]
+    Code,
+    Spec,
+    Hybrid,
+}
+
+impl PromptStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PromptStyle::Code => "code",
+            PromptStyle::Spec => "spec",
+            PromptStyle::Hybrid => "hybrid",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "spec" => PromptStyle::Spec,
+            "hybrid" => PromptStyle::Hybrid,
+            _ => PromptStyle::Code,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanOptions {
     pub mode: PlanMode,
@@ -234,6 +266,7 @@ pub struct PlanOptions {
     pub focus_categories: Vec<String>,
     pub sinks: Vec<String>,
     pub reduce_budget: Option<usize>,
+    pub style: PromptStyle,
 }
 
 impl Default for PlanOptions {
@@ -244,6 +277,7 @@ impl Default for PlanOptions {
             focus_categories: Vec::new(),
             sinks: Vec::new(),
             reduce_budget: None,
+            style: PromptStyle::Code,
         }
     }
 }
@@ -1357,6 +1391,21 @@ pub fn build_plan_with_options(
 ) -> Result<Plan> {
     let requested_mode = options.mode;
     let direction = options.direction;
+    let style = options.style;
+    if style == PromptStyle::Spec && requested_mode == PlanMode::MapReduce {
+        bail!("--style spec cannot be combined with --mode map-reduce");
+    }
+    let hybrid_header_text = if style == PromptStyle::Hybrid {
+        crate::spec::render_spec_body(graph, bodies, true)
+    } else {
+        String::new()
+    };
+    let hybrid_header_tokens = if style == PromptStyle::Hybrid {
+        tokenizer.count_tokens(&hybrid_header_text) + 64
+    } else {
+        0
+    };
+    let planning_budget = budget.saturating_sub(hybrid_header_tokens);
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
@@ -1372,25 +1421,32 @@ pub fn build_plan_with_options(
     let full_cost = estimate_plan_step_with_bodies(graph, bodies, &full_step, tokenizer);
 
     if requested_mode == PlanMode::MapReduce {
+        let adjusted_reduce_budget = options
+            .reduce_budget
+            .map(|value| value.saturating_sub(hybrid_header_tokens));
         let mut plan = build_map_reduce_plan(
             graph,
             bodies,
-            (budget, options.reduce_budget),
+            (planning_budget, adjusted_reduce_budget),
             full_cost,
             direction,
             (requested_seeds, resolved_seeds),
             tokenizer,
         )?;
+        plan.budget = budget;
+        plan.reduce_budget = Some(options.reduce_budget.unwrap_or(budget));
+        plan.style = style.as_str().to_string();
         plan.focus_categories = focus_categories;
         plan.sinks = requested_sinks;
         finalize_pruning_accounting(&mut plan, graph, &focus);
         enrich_representation_metadata(graph, bodies, tokenizer, &mut plan);
+        apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer);
         return Ok(plan);
     }
 
     let (mode, mut step, estimated_tokens) = match requested_mode {
         PlanMode::Auto => {
-            if full_cost <= budget {
+            if full_cost <= planning_budget {
                 ("full", full_step, full_cost)
             } else if !resolved_seeds.is_empty() {
                 let step = make_slice_step(
@@ -1399,21 +1455,23 @@ pub fn build_plan_with_options(
                     &resolved_seeds,
                     direction,
                     &focus,
-                    budget,
+                    planning_budget,
                     tokenizer,
                 );
                 let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
                 ("slice", step, estimate)
             } else {
-                let step = make_skeleton_step(graph, bodies, &focus, budget, tokenizer);
+                let step = make_skeleton_step(graph, bodies, &focus, planning_budget, tokenizer);
                 let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
                 ("skeleton", step, estimate)
             }
         }
         PlanMode::Full => {
-            if full_cost > budget {
+            if full_cost > planning_budget {
                 bail!(
-                    "full mode requires at least {full_cost} tokens (minimum budget {full_cost})"
+                    "full mode requires at least {} tokens (minimum budget {})",
+                    full_cost.saturating_add(hybrid_header_tokens),
+                    full_cost.saturating_add(hybrid_header_tokens)
                 );
             }
             ("full", full_step, full_cost)
@@ -1428,14 +1486,14 @@ pub fn build_plan_with_options(
                 &resolved_seeds,
                 direction,
                 &focus,
-                budget,
+                planning_budget,
                 tokenizer,
             );
             let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
             ("slice", step, estimate)
         }
         PlanMode::Skeleton => {
-            let step = make_skeleton_step(graph, bodies, &focus, budget, tokenizer);
+            let step = make_skeleton_step(graph, bodies, &focus, planning_budget, tokenizer);
             let estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
             ("skeleton", step, estimate)
         }
@@ -1446,6 +1504,7 @@ pub fn build_plan_with_options(
     let mut plan = Plan {
         schema_version: 1,
         mode: mode.to_string(),
+        style: style.as_str().to_string(),
         binary: graph.binary.clone(),
         tool: graph.tool.clone(),
         budget,
@@ -1462,7 +1521,36 @@ pub fn build_plan_with_options(
     };
     finalize_pruning_accounting(&mut plan, graph, &focus);
     enrich_representation_metadata(graph, bodies, tokenizer, &mut plan);
+    apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer);
     Ok(plan)
+}
+
+fn apply_style_token_estimates(
+    plan: &mut Plan,
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    style: PromptStyle,
+    tokenizer: &dyn Tokenizer,
+) {
+    match style {
+        PromptStyle::Code => {}
+        PromptStyle::Spec => {
+            let body = crate::spec::render_spec_body(graph, bodies, true);
+            let estimate = tokenizer.count_tokens(&body) + 320;
+            if let Some(step) = plan.steps.first_mut() {
+                step.estimated_tokens = estimate;
+            }
+            plan.estimated_tokens = estimate;
+        }
+        PromptStyle::Hybrid => {
+            let header = crate::spec::render_spec_body(graph, bodies, true);
+            let header_tokens = tokenizer.count_tokens(&header) + 8;
+            for step in &mut plan.steps {
+                step.estimated_tokens = step.estimated_tokens.saturating_add(header_tokens);
+            }
+            plan.estimated_tokens = plan.steps.iter().map(|step| step.estimated_tokens).sum();
+        }
+    }
 }
 
 fn body_sort_key(node: &GraphNode) -> (u32, u64, String) {
@@ -3085,6 +3173,7 @@ fn build_map_reduce_plan(
     Ok(Plan {
         schema_version: 1,
         mode: "map-reduce".to_string(),
+        style: PromptStyle::Code.as_str().to_string(),
         binary: graph.binary.clone(),
         tool: graph.tool.clone(),
         budget,

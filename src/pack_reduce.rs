@@ -428,6 +428,7 @@ mod tests {
         let plan = Plan {
             schema_version: 1,
             mode: "map-reduce".to_string(),
+            style: "code".to_string(),
             binary: crate::graph::BinaryInfo {
                 sha256: "abc".to_string(),
                 name: "fixture".to_string(),

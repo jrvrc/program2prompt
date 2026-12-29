@@ -1,8 +1,8 @@
 ---
 name: program2prompt
-description: Deterministic binary-to-prompt compiler powered by zword. Use when analyzing or triaging compiled binaries (especially stripped x86-64 Linux ELF executables), generating token-budgeted LLM prompts from canonical call/xref graphs, tracing callers to sensitive imports/strings/globals, reserving per-sink shortest paths, diffing graph.json or plan.json artifacts, packing map-reduce leaf summaries with separate reduce budgets, applying user-supplied library signature sets, or verifying cited binary node IDs (fn:0x..., imp:..., str:0x..., glb:0x...) with check-citations.
+description: Deterministic binary-to-prompt compiler powered by zword. Use when analyzing or triaging compiled binaries (especially stripped x86-64 Linux ELF executables), generating token-budgeted LLM prompts (code, compact spec, or hybrid style) from canonical call/xref graphs, recovering zword-truncated long strings, scanning read-only bytes for published-standard constants, tracing callers to sensitive imports/strings/globals, reserving per-sink shortest paths, diffing graph.json or plan.json artifacts, packing map-reduce leaf summaries with separate reduce budgets, applying user-supplied library signature sets, or verifying cited binary node IDs (fn:0x..., imp:..., str:0x..., glb:0x...) with check-citations.
 license: Apache-2.0
-compatibility: Requires the program2prompt CLI (v0.5.0) and pinned zword 0.2.6 for real binary extraction; --fixture allows offline use without zword. Tokenizers cl100k and o200k use embedded BPE tables and need no runtime downloads. Verified on x86-64 Linux ELF binaries only; optional --sig-db uses zword libsig set files and never bundles signature sets.
+compatibility: Requires the program2prompt CLI (v0.6.0) and pinned zword 0.2.6 for real binary extraction; --fixture allows offline use without zword. Tokenizers cl100k and o200k use embedded BPE tables and need no runtime downloads. Verified on x86-64 Linux ELF binaries only; optional --sig-db uses zword libsig set files and never bundles signature sets.
 ---
 
 # program2prompt
@@ -20,7 +20,7 @@ Deterministic pipeline: `extract → graph/SCC → budgeted plan → rendered Ma
 Verify tools and do not guess flags:
 
 ```bash
-program2prompt --version   # expected: program2prompt 0.5.0
+program2prompt --version   # expected: program2prompt 0.6.0
 zword --version            # expected: zword 0.2.6 for real extraction
 program2prompt --help
 program2prompt <subcommand> --help
@@ -37,6 +37,10 @@ program2prompt inspect --db ./out/program.db --tokenizer cl100k
 ## Mode selection workflow
 
 Default direction is `forward`; all `build` invocations accept `--tokenizer heuristic|cl100k|o200k` (default `heuristic`; prefer `cl100k` or `o200k` for LLM prompts, and leave a small budget margin for non-OpenAI tokenizers). `--mode auto` chooses `full` if the whole app graph fits, else `slice` when seeds resolve, else `skeleton`.
+
+### Prompt style selection → `--style code|spec|hybrid`
+
+`--style code` (default) keeps the code/digest prompt. Use `--style spec` for an ultra-compact deterministic interface/constants/capabilities/hints specification (token-budget-friendly, no bodies copied; not with `--mode map-reduce`). Use `--style hybrid` to prepend the compact spec header to the budgeted code/digest prompt when you need both interface clarity and code-level ordering precision; header tokens are reserved from `--budget`. `plan.json` and prompt headers record `style`.
 
 ### 1. Unknown binary triage → `skeleton`
 
@@ -148,12 +152,13 @@ program2prompt check-citations --db ./out/program.db --input ./analysis.md
 
 `--input -` reads from stdin. Output is sorted JSON with `valid`, `missing`, and `counts`; the command exits non-zero if any cited ID is missing (and exits `0` if all cited IDs exist or no IDs are found). Fix or remove every ID listed under `missing` before presenting conclusions. Note that `check-citations` verifies ID existence only, not the semantic truth of surrounding prose.
 
-## Known limitations (v0.5.0)
+## Known limitations (v0.6.0)
 
 - Real-binary extraction/planning is verified on **x86-64 Linux ELF** binaries with pinned `zword 0.2.6`; ARM64 ELF, PE, and Mach-O are unvalidated because no cross-compilers/non-x86_64 Rust targets were available in the validation environment.
 - Signature classification is optional and strictly user-supplied (`--sig-db`); no signature sets are bundled. Without `--sig-db` (or in `--fixture` mode, where library flags are `inferred`) classification relies on thunk/CRT heuristics.
 - `[status: partial]` bodies and inferred `entry_callback` edges (e.g. `_start` → `main` on stripped binaries) must be flagged as partial/inferred, not treated as confirmed direct calls.
 - Indirect calls beyond PLT thunks and `__libc_start_main` callback recovery are not resolved; missing direct edges do not prove absence of a call.
+- `--style spec` lifts interface/structure heuristics, not full control-flow semantics; it may miss CRLF, field ordering, or CRC input-scope details. Prefer `--style hybrid` or `--style code` when exact behavioral reconstruction matters. [truncated] string markers and constant-match heuristics are not proof of complete literals or used algorithms.
 - `zword 0.2.6` truncates long strings at 256 bytes; `program2prompt` recovers candidates (>=250 bytes) from mapped read-only ELF64 bytes with an 8 KiB cap, records `string_provenance`/`truncated` in `graph.json`, and marks unresolved/capped strings `[truncated]` in prompts. Never treat a `[truncated]` literal as complete.
 - `constant_matches` in `graph.json` (and the prompt `## Constant matches` section) are raw-byte heuristic indicators from mapped read-only bytes for published-standard CRC32/CRC32C/SHA-256/MD5/AES/ChaCha20 constants. Treat them as leads, not proof that an algorithm is used or reachable; confirm in bodies/imports/call paths.
 - Pruning budgets can omit bodies/edges/sink xrefs; the prompt header and `plan.json` are authoritative for what was included.

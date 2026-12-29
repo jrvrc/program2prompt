@@ -408,7 +408,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
     let plan: Plan =
         serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan.mode, "map-reduce");
-    assert_eq!(plan.tool.prompt_template_version, "6");
+    assert_eq!(plan.tool.prompt_template_version, "7");
     assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
     assert_eq!(plan.reduce_budget, Some(budget));
     assert!(plan.steps.len() > 2);
@@ -442,7 +442,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
             "{file_name} actual {actual_tokens} > budget {}",
             plan.budget
         );
-        assert!(prompt.contains("prompt_template: `6`"));
+        assert!(prompt.contains("prompt_template: `7`"));
         assert!(prompt.contains(&plan.tool.prompt_template_sha256));
     }
     assert_acyclic_steps(&plan);
@@ -1232,7 +1232,7 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
 
     let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("zword_version: `0.2.6`"));
-    assert!(prompt.contains("prompt_template: `6`"));
+    assert!(prompt.contains("prompt_template: `7`"));
     assert!(prompt.contains("[status: partial]"));
     assert!(!prompt.contains("[partial]"));
     assert!(!prompt.contains("[status: partial] [partial]"));
@@ -1462,7 +1462,7 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     }
 
     let prompt = fs::read_to_string(focused_out.join("prompt-001.md")).unwrap();
-    assert!(prompt.contains("prompt_template: `6`"));
+    assert!(prompt.contains("prompt_template: `7`"));
     assert!(prompt.contains(&format!(
         "- pruning: {}; focus categories=1 requested_sinks=0 matched_sinks=1",
         focused.pruning.summary_line()
@@ -2536,4 +2536,66 @@ fn raw_byte_constant_scanner_has_no_false_positives_on_plain_elf() {
     assert!(graph.constant_matches.is_empty());
     let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
     assert!(!prompt.contains("## Constant matches"));
+}
+
+#[test]
+fn prompt_styles_spec_and_hybrid_are_deterministic_budgeted_and_escaped() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-style-binary");
+    let fixture = fixture_path("adversarial.json");
+
+    let mut prompts_by_style = BTreeMap::new();
+    for style in ["code", "spec", "hybrid"] {
+        for suffix in ["a", "b"] {
+            let out = temp.path().join(format!("{style}-{suffix}"));
+            let output =
+                run_build_with_extra_args(&input, &fixture, 100_000, &["--style", style], &out);
+            assert_success(&output);
+        }
+        let first = temp.path().join(format!("{style}-a"));
+        let second = temp.path().join(format!("{style}-b"));
+        for name in ["graph.json", "plan.json", "prompt-001.md"] {
+            assert_eq!(
+                sha256_hex(&read(&first.join(name))),
+                sha256_hex(&read(&second.join(name))),
+                "{name} differs between fresh-store {style} runs"
+            );
+        }
+        let plan: Plan =
+            serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
+        assert_eq!(plan.style, style);
+        assert_eq!(plan.tool.prompt_template_version, "7");
+        assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
+        let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
+        assert!(prompt.contains(&format!("- style: `{style}`")));
+        assert!(prompt.contains("prompt_template: `7`"));
+        assert_eq!(
+            count_occurrences(&prompt, "<untrusted_text kind=\""),
+            count_occurrences(&prompt, "</untrusted_text>"),
+            "unbalanced fences in {style} prompt"
+        );
+        assert!(prompt.contains("&lt;/untrusted_text&gt;") || style == "hybrid");
+        prompts_by_style.insert(style.to_string(), prompt);
+    }
+
+    let code_tokens = DeterministicTokenizer.count_tokens(&prompts_by_style["code"]);
+    let spec_tokens = DeterministicTokenizer.count_tokens(&prompts_by_style["spec"]);
+    let hybrid_tokens = DeterministicTokenizer.count_tokens(&prompts_by_style["hybrid"]);
+    assert!(
+        spec_tokens < code_tokens,
+        "expected spec ({spec_tokens}) < code ({code_tokens})"
+    );
+    assert!(
+        hybrid_tokens > code_tokens,
+        "expected hybrid ({hybrid_tokens}) > code ({code_tokens})"
+    );
+    let spec_prompt = &prompts_by_style["spec"];
+    assert!(spec_prompt.contains("## Interface contract"));
+    assert!(spec_prompt.contains("## Capabilities by import category"));
+    assert!(spec_prompt.contains("&lt;/untrusted_text&gt;"));
+    assert!(!spec_prompt.contains("## Function bodies"));
+    let hybrid_prompt = &prompts_by_style["hybrid"];
+    assert!(hybrid_prompt.contains("## Lifted specification header"));
+    assert!(hybrid_prompt.contains("## Interface contract"));
+    assert!(hybrid_prompt.contains("## Function bodies"));
 }

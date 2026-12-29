@@ -9,5 +9,6 @@ pub mod graph;
 pub mod pack_reduce;
 pub mod plan;
 pub mod render;
+pub mod spec;
 pub mod tokenizer;
 pub mod util;

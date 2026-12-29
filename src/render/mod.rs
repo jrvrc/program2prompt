@@ -7,11 +7,11 @@ use serde::Serialize;
 use crate::constants::ConstantMatch;
 use crate::db::BodyRecord;
 use crate::graph::{is_call_like_kind, Graph, GraphNode};
-use crate::plan::{sink_record_line, Plan, PlanEdge, PlanStep};
+use crate::plan::{sink_record_line, Plan, PlanEdge, PlanStep, PromptStyle};
 use crate::tokenizer::Tokenizer;
 use crate::util::sha256_hex;
 
-pub const PROMPT_TEMPLATE_VERSION: &str = "6";
+pub const PROMPT_TEMPLATE_VERSION: &str = "7";
 pub const PROMPT_TEMPLATE: &str = include_str!("prompt.hbs");
 
 pub fn prompt_template_sha256() -> String {
@@ -171,6 +171,11 @@ struct PromptCtx {
     prompt_template_version: String,
     prompt_template_sha256: String,
     mode: String,
+    style: String,
+    is_spec: bool,
+    is_hybrid: bool,
+    spec_intro: String,
+    spec_body: String,
     budget: usize,
     reduce_budget: usize,
     has_reduce_budget: bool,
@@ -192,6 +197,7 @@ struct PromptCtx {
     key_strings: Vec<StringRefCtx>,
     has_constant_matches: bool,
     constant_matches: Vec<String>,
+    show_constant_section: bool,
     has_edges: bool,
     edges: Vec<String>,
     has_top_edges: bool,
@@ -665,6 +671,16 @@ fn build_step_context(
         ));
     }
 
+    let style = PromptStyle::parse(&plan.style);
+    let allow_negative_facts = plan.pruning.omitted == 0
+        && plan.pruning.edges_omitted == 0
+        && plan.pruning.matching_sink_xrefs_omitted == 0;
+    let spec_body = match style {
+        PromptStyle::Code => String::new(),
+        PromptStyle::Spec | PromptStyle::Hybrid => {
+            crate::spec::render_spec_body(graph, bodies, allow_negative_facts)
+        }
+    };
     let constant_matches: Vec<String> = graph
         .constant_matches
         .iter()
@@ -681,6 +697,11 @@ fn build_step_context(
         prompt_template_version: plan.tool.prompt_template_version.clone(),
         prompt_template_sha256: plan.tool.prompt_template_sha256.clone(),
         mode: plan.mode.clone(),
+        style: style.as_str().to_string(),
+        is_spec: style == PromptStyle::Spec,
+        is_hybrid: style == PromptStyle::Hybrid,
+        spec_intro: crate::spec::SPEC_INTRO.to_string(),
+        spec_body,
         budget: plan.budget,
         reduce_budget: plan.reduce_budget.unwrap_or(plan.budget),
         has_reduce_budget: plan.reduce_budget.is_some() && step.step_id == "reduce",
@@ -701,6 +722,7 @@ fn build_step_context(
         has_key_strings: !key_strings.is_empty(),
         key_strings,
         has_constant_matches: !constant_matches.is_empty(),
+        show_constant_section: style == PromptStyle::Code && !constant_matches.is_empty(),
         constant_matches,
         has_edges: !edges.is_empty(),
         edges,

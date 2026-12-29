@@ -521,6 +521,7 @@ fn plan_metadata_fields(plan: &Plan) -> Result<BTreeMap<String, Value>> {
         Value::from(plan.schema_version),
     );
     fields.insert("mode".to_string(), Value::String(plan.mode.clone()));
+    fields.insert("style".to_string(), Value::String(plan.style.clone()));
     fields.insert(
         "binary".to_string(),
         serde_json::to_value(&plan.binary).context("failed to serialize binary metadata")?,
@@ -1022,6 +1023,7 @@ mod tests {
         Plan {
             schema_version: 1,
             mode: "slice".to_string(),
+            style: "code".to_string(),
             binary: BinaryInfo {
                 sha256: "abc".to_string(),
                 name: "fixture".to_string(),

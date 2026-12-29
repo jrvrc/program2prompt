@@ -11,6 +11,7 @@
 - tokenizer: `{{tokenizer}}` (`{{tokenizer_version}}`)
 - prompt_template: `{{prompt_template_version}}` (`{{prompt_template_sha256}}`)
 - mode: `{{mode}}`
+- style: `{{style}}`
 - token_budget: `{{budget}}`
 {{#if has_reduce_budget}}
 - leaf_budget: `{{budget}}`
@@ -19,6 +20,21 @@
 - estimated_tokens: `{{estimated_tokens}}`
 - pruning: {{{pruning_summary}}}
 - step: `{{step_id}}` ({{title}})
+{{#if is_spec}}
+
+## Reconstruction specification
+
+{{spec_intro}}
+
+{{{spec_body}}}
+{{/if}}
+{{#if is_hybrid}}
+
+## Lifted specification header
+
+{{{spec_body}}}
+{{/if}}
+{{#unless is_spec}}
 {{#if has_sink_paths}}
 
 ## Sink paths (reserved before digest bodies)
@@ -68,7 +84,7 @@
 - `{{id}}` {{{value}}}
 {{/each}}
 {{/if}}
-{{#if has_constant_matches}}
+{{#if show_constant_section}}
 
 ## Constant matches (heuristic indicators)
 These raw-byte matches indicate published-standard constants present in mapped read-only bytes; they are heuristic indicators only, not proof that the algorithm is used or reachable.
@@ -124,3 +140,4 @@ Return one compact JSON object for every leaf step, replacing each placeholder. 
 {{{body}}}
 {{/each}}
 {{/if}}
+{{/unless}}

@@ -12,17 +12,19 @@ binaries into canonical call/xref graphs and token-budgeted LLM prompts using
 It resolves stripped startup callbacks, supports directional slices from
 function, import, string, and global seeds, prioritizes sensitive-API paths
 with explicit pruning accounting, collapses recursion into a Tarjan SCC
-condensation DAG, packs prompts with selectable tokenizers, fences adversarial
-binary text, diffs canonical artifacts, and verifies model-cited node IDs
-against SQLite. Every stage up to and including prompt files and packed
-map-reduce prompts is byte-for-byte reproducible; only the external LLM
-inference step is non-deterministic.
+condensation DAG, lifts compact deterministic specs (`--style spec|hybrid`),
+recovers `zword`'s 256-byte-truncated strings from read-only ELF bytes, scans
+read-only bytes for published-standard constants, packs prompts with
+selectable tokenizers, fences adversarial binary text, diffs canonical
+artifacts, and verifies model-cited node IDs against SQLite. Every stage up to
+and including prompt files and packed map-reduce prompts is byte-for-byte
+reproducible; only the external LLM inference step is non-deterministic.
 
-## Status (v0.5.0)
+## Status (v0.6.0)
 
-- **Current release:** `v0.5.0`.
-- **Prompt template:** version `6`, SHA-256
-  `35a34dc0a73fcda656f012a904c1000f5bf6e008622c49cc5724f66fe5f8619e`.
+- **Current release:** `v0.6.0`.
+- **Prompt template:** version `7`, SHA-256
+  `d6b1cf8d2c781845d3afab34c693599d86f797ae837436ac7fdc31756b72becc`.
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
   and rejects other versions. Optional user-supplied `--sig-db <set-file>`
   uses `zword libsig-apply --set-file` / `libsig-matches` to tag matched
@@ -649,7 +651,7 @@ regression tests cover invalid `--sig-db` inputs.
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--style code|spec|hybrid] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
 program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
 program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget] [--reduce-budget <tokens>]
@@ -674,6 +676,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
 | `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
+| `--style <style>` | `build` | `code` (default), `spec`, `hybrid` | `code` preserves the existing code/digest prompt; `spec` emits one ultra-compact deterministic interface/constants/capabilities/hints specification prompt (cannot be combined with `--mode map-reduce`); `hybrid` prepends the lifted spec header to the budgeted code/digest prompt (header tokens are reserved from `--budget`). Recorded in `plan.json` and prompt headers. |
 | `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs (`fn:0x...`), `crt` entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
 | `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
 | `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values: `filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`, `runtime`, `other`. |
@@ -723,6 +726,25 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   use digest fallback when needed, and planning fails naming the minimum budget
   if even a digest cannot fit.
 
+### Prompt Styles
+
+- **`code`** (default): The v0.5.0-style canonical prompt with budgeted
+  function bodies/digests, edges, key strings, imports, and optional constant
+  matches.
+- **`spec`**: One deterministic, zero-LLM lifted reconstruction specification
+  derived from the graph + bodies: `getopt`/`getopt_long` optstrings and
+  option names, usage/help text, `getenv` keys, short call-context literals
+  (`"-"`, `"rb"`, format fragments), recognized standard constants from raw-byte
+  scanning, error/format strings with conservative exit-code links, import
+  capabilities with shortest entry paths, negative category facts only when
+  pruning accounting has zero omissions, and conservative observed
+  control-flow hints. Bodies are never copied into the spec; all untrusted
+  literals use the same inline escaping/fencing.
+- **`hybrid`**: Prepends the lifted spec header to each budgeted
+  code/digest prompt so interface clarity and code-level ordering precision
+  are both available. The header token cost is reserved during planning so
+  prompts stay within `--budget`.
+
 ### Output Artifacts & Schemas
 
 `build` writes deterministic JSON and Markdown artifacts:
@@ -741,7 +763,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   Canonical node IDs use
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
-- **`plan.json`** — `schema_version`, `mode`, `binary`, `tool` (including
+- **`plan.json`** — `schema_version`, `mode`, `style` (`code` / `spec` /
+  `hybrid`), `binary`, `tool` (including
   `sig_db_sha256` and `sig_db_provenance`), `budget`,
   optional `reduce_budget` (map-reduce), `estimated_tokens`, `full_app_tokens`, `direction`, `focus_categories`,
   `sinks`, `pruning`, `requested_seeds`, `resolved_seeds`, and ordered `steps`.
@@ -766,8 +789,9 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   Markdown rendered from the plan and pinned prompt template. Headers record
   binary hash/name, `zword` version, signature-db hash and provenance
   (`none` / `inferred` / `libsig`), tokenizer name/version,
-  prompt-template version/SHA-256, mode, token budget (and `leaf_budget` /
-  `reduce_budget` in `prompt-reduce.md`), estimated tokens, a
+  prompt-template version/SHA-256, mode, style (`code` / `spec` / `hybrid`),
+  token budget (and `leaf_budget` / `reduce_budget` in `prompt-reduce.md`),
+  estimated tokens, a
   concise `- pruning:` accounting line, optional `## Sink paths` records before
   function bodies, optional `## Constant matches (heuristic indicators)`
   records, and step ID/title.
@@ -783,7 +807,7 @@ recovered directly from mapped read-only ELF64 bytes (`string_provenance:
 `[truncated]` prompt marker if the cap or mapping fails. See
 [`docs/zword-cli.md`](docs/zword-cli.md).
 
-The prompt template is versioned (`6` in v0.5.0), and its SHA-256 is recorded
+The prompt template is versioned (`7` in v0.6.0), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes
 `tokenizer`, `tokenizer_version`, `prompt_template_version`,
 `prompt_template_sha256`, `sig_db_sha256`, and `sig_db_provenance` alongside
@@ -831,7 +855,7 @@ tests cover exact rendered bytes.
 
 Planned work from `v0.5.0` through `v1.0.0` is tracked in
 [`ROADMAP.md`](ROADMAP.md). Roadmap items are planned and subject to change;
-only the features documented in this README are implemented in `v0.5.0`.
+only the features documented in this README are implemented in `v0.6.0`.
 
 ## Development & Verification
 
