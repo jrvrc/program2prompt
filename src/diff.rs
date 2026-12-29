@@ -1013,6 +1013,7 @@ mod tests {
                 cyclic: false,
             }],
             condensation_edges: Vec::new(),
+            constant_matches: Vec::new(),
             stats: GraphStats::default(),
         }
     }

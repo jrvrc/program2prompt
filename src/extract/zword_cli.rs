@@ -873,6 +873,7 @@ impl Extractor for ZwordCliExtractor {
             strings: strings.into_values().collect(),
             globals: globals.into_values().collect(),
             edges: edge_set.into_iter().collect(),
+            constant_matches: Vec::new(),
         })
     }
 }

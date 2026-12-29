@@ -278,6 +278,11 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
         ("zword_version", extraction.zword_version.clone()),
         ("sig_db_sha256", extraction.sig_db_sha256.clone()),
         ("sig_db_provenance", extraction.sig_db_provenance.clone()),
+        (
+            "constant_matches_json",
+            serde_json::to_string(&extraction.constant_matches)
+                .context("failed to serialize constant matches")?,
+        ),
     ]);
     {
         let mut stmt = tx.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2)")?;

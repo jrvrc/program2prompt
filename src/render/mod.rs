@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use handlebars::Handlebars;
 use serde::Serialize;
 
+use crate::constants::ConstantMatch;
 use crate::db::BodyRecord;
 use crate::graph::{is_call_like_kind, Graph, GraphNode};
 use crate::plan::{sink_record_line, Plan, PlanEdge, PlanStep};
@@ -189,6 +190,8 @@ struct PromptCtx {
     import_groups: Vec<ImportGroupCtx>,
     has_key_strings: bool,
     key_strings: Vec<StringRefCtx>,
+    has_constant_matches: bool,
+    constant_matches: Vec<String>,
     has_edges: bool,
     edges: Vec<String>,
     has_top_edges: bool,
@@ -482,6 +485,26 @@ pub(crate) fn build_digest_body(
     out
 }
 
+pub(crate) fn constant_match_line(matched: &ConstantMatch) -> String {
+    let section = if matched.section.is_empty() {
+        "unknown"
+    } else {
+        matched.section.as_str()
+    };
+    format!(
+        "- `{}` `{}` ({}) — {} (file offset `0x{:x}`, virtual address `0x{:x}`, section `{}`; kind `{}`; provenance `{}`; heuristic indicator only, not proof of usage)",
+        matched.algorithm,
+        matched.constant,
+        matched.byte_order,
+        matched.label,
+        matched.offset,
+        matched.virtual_address,
+        section,
+        matched.kind,
+        matched.provenance
+    )
+}
+
 fn node_ref(node: &GraphNode) -> NodeRefCtx {
     NodeRefCtx {
         id: node.id.clone(),
@@ -642,6 +665,11 @@ fn build_step_context(
         ));
     }
 
+    let constant_matches: Vec<String> = graph
+        .constant_matches
+        .iter()
+        .map(constant_match_line)
+        .collect();
     Ok(PromptCtx {
         binary_sha256: plan.binary.sha256.clone(),
         binary_name_inline: quote_untrusted_inline(&plan.binary.name),
@@ -672,6 +700,8 @@ fn build_step_context(
         import_groups,
         has_key_strings: !key_strings.is_empty(),
         key_strings,
+        has_constant_matches: !constant_matches.is_empty(),
+        constant_matches,
         has_edges: !edges.is_empty(),
         edges,
         has_top_edges: !top_edges.is_empty(),

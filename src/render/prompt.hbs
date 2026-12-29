@@ -68,6 +68,14 @@
 - `{{id}}` {{{value}}}
 {{/each}}
 {{/if}}
+{{#if has_constant_matches}}
+
+## Constant matches (heuristic indicators)
+These raw-byte matches indicate published-standard constants present in mapped read-only bytes; they are heuristic indicators only, not proof that the algorithm is used or reachable.
+{{#each constant_matches}}
+{{{this}}}
+{{/each}}
+{{/if}}
 {{#if has_edges}}
 
 ## Edges

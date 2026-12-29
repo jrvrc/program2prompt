@@ -733,7 +733,12 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `nodes` (with optional `library_provenance: "inferred" | "libsig"` on
   library-tagged functions, and `string_provenance: "zword" | "binary_bytes"`
   plus `truncated: true` when applicable on string nodes), `edges`,
-  `sccs`, `condensation_edges`, and `stats`. Canonical node IDs use
+  `sccs`, `condensation_edges`, `constant_matches` (deterministic raw-byte
+  matches for published-standard CRC32/CRC32C/SHA-256/MD5/AES/ChaCha20
+  constants in mapped read-only bytes; sorted by `(algorithm, offset)` with
+  `kind: "constant_match"`, `provenance: "binary_bytes_pattern"`, and
+  `heuristic: true` — indicators only, not proof of usage), and `stats`.
+  Canonical node IDs use
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
 - **`plan.json`** — `schema_version`, `mode`, `binary`, `tool` (including
@@ -764,7 +769,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   prompt-template version/SHA-256, mode, token budget (and `leaf_budget` /
   `reduce_budget` in `prompt-reduce.md`), estimated tokens, a
   concise `- pruning:` accounting line, optional `## Sink paths` records before
-  function bodies, and step ID/title.
+  function bodies, optional `## Constant matches (heuristic indicators)`
+  records, and step ID/title.
 - **`pack-reduce` output** — the rendered reduce prompt with every
   `<leaf_summary step_id="...">` slot replaced in canonical order by an escaped
   `<untrusted_text kind="leaf_summary" id="...">` fence containing the

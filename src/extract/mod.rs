@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::constants::{scan_standard_constants, ConstantMatch};
 use crate::elf::{ElfImage, MAX_RECOVERED_STRING_BYTES};
 use crate::util::sha256_hex;
 
@@ -84,6 +85,8 @@ pub struct Extraction {
     pub strings: Vec<StringRecord>,
     pub globals: Vec<GlobalRecord>,
     pub edges: Vec<EdgeRecord>,
+    #[serde(default)]
+    pub constant_matches: Vec<ConstantMatch>,
 }
 
 pub trait Extractor {
@@ -110,6 +113,8 @@ struct FixtureFile {
     globals: Vec<FixtureGlobal>,
     #[serde(default)]
     edges: Vec<FixtureEdge>,
+    #[serde(default)]
+    constant_matches: Vec<ConstantMatch>,
 }
 
 fn default_schema_version() -> u32 {
@@ -360,6 +365,18 @@ pub fn recover_strings_from_binary(extraction: &mut Extraction, binary: &Path) -
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// Scan mapped read-only ELF64 bytes for published-standard constants and store
+/// deterministic matches on the extraction. Non-ELF/fixture inputs preserve any
+/// fixture-supplied matches and never fail extraction.
+pub fn scan_constants_from_binary(extraction: &mut Extraction, binary: &Path) -> Result<()> {
+    let bytes = fs::read(binary)
+        .with_context(|| format!("failed to read binary input {}", binary.display()))?;
+    if let Ok(elf) = ElfImage::parse(bytes) {
+        extraction.constant_matches = scan_standard_constants(&elf);
     }
     Ok(())
 }
@@ -618,6 +635,7 @@ fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result
         strings,
         globals,
         edges: edge_set.into_iter().collect(),
+        constant_matches: fixture.constant_matches,
     })
 }
 
@@ -783,6 +801,7 @@ mod tests {
             strings: Vec::new(),
             globals: Vec::new(),
             edges: Vec::new(),
+            constant_matches: Vec::new(),
         };
         finalize_sig_db_metadata(&mut extraction, Some(&sig_db), true);
         assert_eq!(extraction.sig_db_sha256, sig_db.sha256);

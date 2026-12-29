@@ -2444,9 +2444,96 @@ fn unmapped_or_malformed_binary_marks_known_truncated_zword_string() {
         }],
         globals: Vec::new(),
         edges: Vec::new(),
+        constant_matches: Vec::new(),
     };
     program2prompt::extract::recover_strings_from_binary(&mut extraction, &input).unwrap();
     assert_eq!(extraction.strings[0].value.len(), 256);
     assert_eq!(extraction.strings[0].string_provenance, "zword");
     assert!(extraction.strings[0].truncated);
+}
+
+#[test]
+fn raw_byte_constant_scanner_detects_crc32_without_decompiled_text() {
+    let temp = TempDir::new().unwrap();
+    let mut ro = b"data-prefix\0".to_vec();
+    ro.extend_from_slice(&0xEDB8_8320u32.to_le_bytes());
+    ro.push(0);
+    let binary_bytes = minimal_elf64(&[(0x400000, 4, &ro)]);
+    let input = temp.path().join("crc.elf");
+    fs::write(&input, binary_bytes).unwrap();
+    let fixture = temp.path().join("crc.json");
+    let fixture_json = serde_json::json!({
+        "schema_version": 1,
+        "zword_version": "0.2.6",
+        "functions": [
+            {
+                "id": "fn:0x401000",
+                "name": "main",
+                "address": 4198400,
+                "entry": true,
+                "export": true,
+                "status": "complete",
+                "body": "uint64_t main(void) { return 0; }\n",
+                "assumes": []
+            }
+        ],
+        "imports": [],
+        "strings": [],
+        "globals": [],
+        "edges": []
+    });
+    fs::write(
+        &fixture,
+        serde_json::to_string_pretty(&fixture_json).unwrap(),
+    )
+    .unwrap();
+    let out = temp.path().join("out");
+    let output = run_build_with_extra_args(&input, &fixture, 100_000, &[], &out);
+    assert_success(&output);
+    let graph: Graph =
+        serde_json::from_str(&fs::read_to_string(out.join("graph.json")).unwrap()).unwrap();
+    let hit = graph
+        .constant_matches
+        .iter()
+        .find(|hit| hit.algorithm == "crc32_ieee_802_3" && hit.constant == "0xedb88320")
+        .expect("CRC32 constant match");
+    assert_eq!(hit.kind, "constant_match");
+    assert_eq!(hit.provenance, "binary_bytes_pattern");
+    assert!(hit.heuristic);
+    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("## Constant matches (heuristic indicators)"));
+    assert!(prompt.contains("0xedb88320"));
+    assert!(prompt.contains("binary_bytes_pattern"));
+}
+
+#[test]
+fn raw_byte_constant_scanner_has_no_false_positives_on_plain_elf() {
+    let temp = TempDir::new().unwrap();
+    let ro = b"ordinary data\0";
+    let binary_bytes = minimal_elf64(&[(0x400000, 4, ro)]);
+    let input = temp.path().join("plain.elf");
+    fs::write(&input, binary_bytes).unwrap();
+    let fixture = temp.path().join("plain.json");
+    let fixture_json = serde_json::json!({
+        "schema_version": 1,
+        "zword_version": "0.2.6",
+        "functions": [],
+        "imports": [],
+        "strings": [],
+        "globals": [],
+        "edges": []
+    });
+    fs::write(
+        &fixture,
+        serde_json::to_string_pretty(&fixture_json).unwrap(),
+    )
+    .unwrap();
+    let out = temp.path().join("out");
+    let output = run_build_with_extra_args(&input, &fixture, 100_000, &[], &out);
+    assert_success(&output);
+    let graph: Graph =
+        serde_json::from_str(&fs::read_to_string(out.join("graph.json")).unwrap()).unwrap();
+    assert!(graph.constant_matches.is_empty());
+    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    assert!(!prompt.contains("## Constant matches"));
 }

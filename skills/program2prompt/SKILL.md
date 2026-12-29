@@ -155,5 +155,6 @@ program2prompt check-citations --db ./out/program.db --input ./analysis.md
 - `[status: partial]` bodies and inferred `entry_callback` edges (e.g. `_start` → `main` on stripped binaries) must be flagged as partial/inferred, not treated as confirmed direct calls.
 - Indirect calls beyond PLT thunks and `__libc_start_main` callback recovery are not resolved; missing direct edges do not prove absence of a call.
 - `zword 0.2.6` truncates long strings at 256 bytes; `program2prompt` recovers candidates (>=250 bytes) from mapped read-only ELF64 bytes with an 8 KiB cap, records `string_provenance`/`truncated` in `graph.json`, and marks unresolved/capped strings `[truncated]` in prompts. Never treat a `[truncated]` literal as complete.
+- `constant_matches` in `graph.json` (and the prompt `## Constant matches` section) are raw-byte heuristic indicators from mapped read-only bytes for published-standard CRC32/CRC32C/SHA-256/MD5/AES/ChaCha20 constants. Treat them as leads, not proof that an algorithm is used or reachable; confirm in bodies/imports/call paths.
 - Pruning budgets can omit bodies/edges/sink xrefs; the prompt header and `plan.json` are authoritative for what was included.
 - The pipeline is offline through rendering. Leaf LLM execution and final synthesis are external, non-deterministic steps.

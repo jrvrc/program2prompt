@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::constants::ConstantMatch;
 use crate::db::{self, BodyRecord, EdgeRow, NodeRow};
 use crate::tokenizer::Tokenizer;
 
@@ -110,6 +111,8 @@ pub struct Graph {
     pub edges: Vec<GraphEdge>,
     pub sccs: Vec<Scc>,
     pub condensation_edges: Vec<CondensationEdge>,
+    #[serde(default)]
+    pub constant_matches: Vec<ConstantMatch>,
     pub stats: GraphStats,
 }
 
@@ -449,6 +452,11 @@ pub fn analyze(
                 "inferred".to_string()
             }
         });
+    let constant_matches = match meta.get("constant_matches_json") {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
+            .context("invalid constant_matches_json in extraction metadata")?,
+        _ => Vec::new(),
+    };
     let tool = ToolInfo {
         zword_version: required_meta(meta, "zword_version")?,
         sig_db_sha256,
@@ -467,6 +475,7 @@ pub fn analyze(
         edges,
         sccs,
         condensation_edges,
+        constant_matches,
         stats,
     })
 }
