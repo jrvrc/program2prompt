@@ -2599,3 +2599,83 @@ fn prompt_styles_spec_and_hybrid_are_deterministic_budgeted_and_escaped() {
     assert!(hybrid_prompt.contains("## Interface contract"));
     assert!(hybrid_prompt.contains("## Function bodies"));
 }
+
+#[test]
+fn spec_output_newline_semantics_are_deterministic_for_fresh_stores() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-output-semantics-binary");
+    let fixture = temp.path().join("output-semantics.json");
+    let body = String::from(
+        "fwrite(\"Usage: alpha\\n\" /* 0x402000, truncated, 13 bytes */, 1, 13, stdout);\n\
+         puts(\"Usage: beta\\n\");\n\
+         fputs(\"Usage: gamma\\n\", stderr);\n\
+         printf(\"%s\", \"Usage: delta\\n\");\n\
+         fprintf(stderr, \"%s\", \"Usage: epsilon\\n\");\n\
+         custom_emit(\"Usage: unknown\\n\");\n",
+    );
+    let fixture_json = serde_json::json!({
+        "schema_version": 1,
+        "zword_version": "recorded-0.2.6",
+        "sig_db_sha256": "",
+        "functions": [{
+            "id": "fn:0x401000",
+            "name": "main",
+            "address": 4198400u64,
+            "entry": true,
+            "status": "complete",
+            "body": body
+        }],
+        "imports": [],
+        "strings": [
+            {"id": "str:0x402000", "value": "Usage: alpha\n"},
+            {"id": "str:0x402010", "value": "Usage: beta\n"},
+            {"id": "str:0x402020", "value": "Usage: gamma\n"},
+            {"id": "str:0x402030", "value": "Usage: delta\n"},
+            {"id": "str:0x402040", "value": "Usage: epsilon\n"},
+            {"id": "str:0x402050", "value": "Usage: unknown\n"}
+        ],
+        "globals": [],
+        "edges": []
+    });
+    fs::write(
+        &fixture,
+        serde_json::to_string_pretty(&fixture_json).unwrap(),
+    )
+    .unwrap();
+    for style in ["spec", "hybrid"] {
+        for suffix in ["a", "b"] {
+            let out = temp.path().join(format!("{style}-{suffix}"));
+            let output =
+                run_build_with_extra_args(&input, &fixture, 100_000, &["--style", style], &out);
+            assert_success(&output);
+        }
+        let first = temp.path().join(format!("{style}-a"));
+        let second = temp.path().join(format!("{style}-b"));
+        for name in ["graph.json", "plan.json", "prompt-001.md"] {
+            assert_eq!(
+                sha256_hex(&read(&first.join(name))),
+                sha256_hex(&read(&second.join(name))),
+                "{name} differs between fresh-store {style} runs"
+            );
+        }
+        let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
+        assert_eq!(
+            prompt.matches("Output semantics").count(),
+            5,
+            "expected five known output call annotations in {style} prompt"
+        );
+        assert!(prompt.contains("observed `fwrite` to `stdout` in [fn:0x401000]"));
+        assert!(prompt.contains("observed `fputs` to `stderr` in [fn:0x401000]"));
+        assert!(prompt.contains("observed `printf` to `stdout` in [fn:0x401000]"));
+        assert!(prompt.contains("observed `fprintf` to `stderr` in [fn:0x401000]"));
+        assert!(prompt.contains("observed `puts` in [fn:0x401000]"));
+        assert!(prompt.contains("literal bytes verbatim, no extra trailing newline added"));
+        assert!(prompt.contains("literal bytes then appends exactly one `\\n`"));
+        assert!(!prompt.contains("observed `custom_emit`"));
+        assert_eq!(
+            count_occurrences(&prompt, "<untrusted_text kind=\""),
+            count_occurrences(&prompt, "</untrusted_text>"),
+            "unbalanced fences in {style} prompt"
+        );
+    }
+}

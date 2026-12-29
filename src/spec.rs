@@ -487,6 +487,410 @@ fn qualified_ref(fid: &str) -> String {
     format!("[{fid}]")
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct OutputEmission {
+    call: String,
+    stream: Option<String>,
+    appends_newline: bool,
+}
+
+/// Parse a C-style argument list starting at `open` (the `(` byte). Handles
+/// string/char literals, nested parentheses, and block comments so commas in
+/// comments such as `/* 0x24e0, truncated, 332 bytes */` do not split args.
+fn parse_call_arguments(line: &str, open: usize) -> Option<(Vec<String>, usize)> {
+    let bytes = line.as_bytes();
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut args = Vec::new();
+    let mut start = open + 1;
+    let mut index = open + 1;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut in_char = false;
+    let mut in_block = false;
+    let mut in_line = false;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_block {
+            if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                in_block = false;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if in_line {
+            index += 1;
+            continue;
+        }
+        if in_string || in_char {
+            if escaped {
+                escaped = false;
+                index += 1;
+            } else if byte == b'\\' {
+                escaped = true;
+                index += 1;
+            } else if (in_string && byte == b'"') || (in_char && byte == b'\'') {
+                in_string = false;
+                in_char = false;
+                index += 1;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            in_block = true;
+            index += 2;
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            in_line = true;
+            index += 2;
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'\'' => in_char = true,
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    args.push(line[start..index].trim().to_string());
+                    return Some((args, index + 1));
+                }
+                depth -= 1;
+            }
+            b',' if depth == 0 => {
+                args.push(line[start..index].trim().to_string());
+                start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn scan_output_calls(line: &str) -> Vec<(String, Vec<String>)> {
+    const OUTPUT_CALLS: &[&str] = &[
+        "__fprintf_chk",
+        "__printf_chk",
+        "fprintf",
+        "fputs",
+        "fwrite",
+        "printf",
+        "puts",
+    ];
+    let bytes = line.as_bytes();
+    let mut calls = Vec::new();
+    let mut index = 0usize;
+    let mut in_string = false;
+    let mut in_char = false;
+    let mut in_block = false;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_block {
+            if byte == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                in_block = false;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if in_string || in_char {
+            if escaped {
+                escaped = false;
+                index += 1;
+            } else if byte == b'\\' {
+                escaped = true;
+                index += 1;
+            } else if (in_string && byte == b'"') || (in_char && byte == b'\'') {
+                in_string = false;
+                in_char = false;
+                index += 1;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            in_block = true;
+            index += 2;
+            continue;
+        }
+        if byte == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            break;
+        }
+        if byte == b'"' {
+            in_string = true;
+            index += 1;
+            continue;
+        }
+        if byte == b'\'' {
+            in_char = true;
+            index += 1;
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' {
+            let start = index;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            let ident = &line[start..index];
+            if OUTPUT_CALLS.contains(&ident) {
+                let mut cursor = index;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                if bytes.get(cursor) == Some(&b'(') {
+                    if let Some((args, end)) = parse_call_arguments(line, cursor) {
+                        calls.push((ident.to_string(), args));
+                        index = end;
+                        continue;
+                    }
+                }
+            }
+            continue;
+        }
+        index += 1;
+    }
+    calls
+}
+
+fn direct_string_literal(arg: &str) -> Option<(String, String)> {
+    let trimmed = arg.trim();
+    if !trimmed.starts_with('"') {
+        return None;
+    }
+    let (value, end) = parse_c_literal(trimmed, 0)?;
+    let trailing = trimmed[end..].trim();
+    let trailing_ok = trailing.is_empty()
+        || trailing.starts_with("//")
+        || (trailing.starts_with("/*") && trailing.ends_with("*/"));
+    if !trailing_ok {
+        return None;
+    }
+    Some((value, trailing.to_string()))
+}
+
+fn is_percent_s_literal(arg: &str) -> bool {
+    direct_string_literal(arg)
+        .map(|(value, _)| value == "%s")
+        .unwrap_or(false)
+}
+
+fn strip_block_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            index += 2;
+            while index < bytes.len() {
+                if bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                    index += 2;
+                    break;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        let Some(ch) = text[index..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
+fn stream_target(arg: &str) -> Option<String> {
+    let cleaned = strip_block_comments(arg);
+    let trimmed = cleaned.trim();
+    ["stdout", "stderr", "stdin"]
+        .iter()
+        .find(|name| trimmed == **name)
+        .map(|name| (*name).to_string())
+}
+
+fn first_hex_address(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index + 2 < bytes.len() {
+        if bytes[index] == b'0' && matches!(bytes[index + 1], b'x' | b'X') {
+            let start = index + 2;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
+                end += 1;
+            }
+            if end > start {
+                if let Ok(value) = u64::from_str_radix(&text[start..end], 16) {
+                    return Some(value);
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn resolve_emitted_string_ids(
+    literal: &str,
+    trailing: &str,
+    by_address: &BTreeMap<u64, &str>,
+    by_value: &BTreeMap<String, BTreeSet<String>>,
+    strings: &[&GraphNode],
+) -> Vec<String> {
+    if let Some(address) = first_hex_address(trailing) {
+        if let Some(id) = by_address.get(&address) {
+            return vec![(*id).to_string()];
+        }
+    }
+    if let Some(ids) = by_value.get(literal) {
+        return ids.iter().cloned().collect();
+    }
+    if literal.len() >= 64 {
+        let matches: Vec<String> = strings
+            .iter()
+            .filter(|node| node.name.len() > literal.len() && node.name.starts_with(literal))
+            .map(|node| node.id.clone())
+            .collect();
+        if matches.len() == 1 {
+            return matches;
+        }
+    }
+    Vec::new()
+}
+
+fn interpret_output_call(
+    call: &str,
+    args: &[String],
+) -> Option<(bool, Option<String>, String, String)> {
+    let literal = |arg: &str, append: bool, stream: Option<String>| {
+        direct_string_literal(arg).map(|(value, trailing)| (append, stream, value, trailing))
+    };
+    match call {
+        "puts" if args.len() == 1 => literal(&args[0], true, None),
+        "fputs" if args.len() == 2 => literal(&args[0], false, stream_target(&args[1])),
+        "fwrite" if args.len() == 4 => literal(&args[0], false, stream_target(&args[3])),
+        "printf" if args.len() == 2 && is_percent_s_literal(&args[0]) => {
+            literal(&args[1], false, Some("stdout".to_string()))
+        }
+        "fprintf" if args.len() == 3 && is_percent_s_literal(&args[1]) => {
+            literal(&args[2], false, stream_target(&args[0]))
+        }
+        "__fprintf_chk" if args.len() == 4 && is_percent_s_literal(&args[2]) => {
+            literal(&args[3], false, stream_target(&args[0]))
+        }
+        "__printf_chk" if args.len() == 3 && is_percent_s_literal(&args[1]) => {
+            literal(&args[2], false, Some("stdout".to_string()))
+        }
+        _ => None,
+    }
+}
+
+fn collect_output_emissions(
+    bodies: &BTreeMap<String, BodyRecord>,
+    strings: &[&GraphNode],
+) -> BTreeMap<String, BTreeMap<OutputEmission, BTreeSet<String>>> {
+    let by_address: BTreeMap<u64, &str> = strings
+        .iter()
+        .filter_map(|node| string_address(&node.id).map(|address| (address, node.id.as_str())))
+        .collect();
+    let mut by_value: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for node in strings {
+        by_value
+            .entry(node.name.clone())
+            .or_default()
+            .insert(node.id.clone());
+    }
+    let mut emissions: BTreeMap<String, BTreeMap<OutputEmission, BTreeSet<String>>> =
+        BTreeMap::new();
+    for (fid, body) in bodies {
+        for line in body.text.lines() {
+            for (call, args) in scan_output_calls(line) {
+                let Some((appends_newline, stream, literal, trailing)) =
+                    interpret_output_call(&call, &args)
+                else {
+                    continue;
+                };
+                let ids = resolve_emitted_string_ids(
+                    &literal,
+                    &trailing,
+                    &by_address,
+                    &by_value,
+                    strings,
+                );
+                if ids.is_empty() {
+                    continue;
+                }
+                let emission = OutputEmission {
+                    call: call.clone(),
+                    stream,
+                    appends_newline,
+                };
+                for sid in ids {
+                    emissions
+                        .entry(sid)
+                        .or_default()
+                        .entry(emission.clone())
+                        .or_default()
+                        .insert(fid.clone());
+                }
+            }
+        }
+    }
+    emissions
+}
+
+fn emission_annotations(
+    value: &str,
+    emissions: Option<&BTreeMap<OutputEmission, BTreeSet<String>>>,
+) -> Vec<String> {
+    let Some(emissions) = emissions else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for (emission, fns) in emissions {
+        let refs = fns
+            .iter()
+            .map(|fid| qualified_ref(fid))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let target = emission
+            .stream
+            .as_ref()
+            .map(|stream| format!(" to `{stream}`"))
+            .unwrap_or_default();
+        let action = if emission.appends_newline {
+            "literal bytes then appends exactly one `\\n`"
+        } else {
+            "literal bytes verbatim, no extra trailing newline added"
+        };
+        let ending = if value.ends_with('\n') {
+            if emission.appends_newline {
+                " (literal itself also ends with `\\n`)"
+            } else {
+                " (literal already ends with `\\n`)"
+            }
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "Output semantics (observed `{}`{} in {}): {}{}.",
+            emission.call, target, refs, action, ending
+        ));
+    }
+    lines
+}
+
 /// Render the deterministic, body-free lifted specification sections.
 pub fn render_spec_body(
     graph: &Graph,
@@ -533,6 +937,7 @@ pub fn render_spec_body(
         .collect();
     let import_names: BTreeSet<&str> = imports.iter().map(|node| node.name.as_str()).collect();
     let known_values: BTreeSet<String> = strings.iter().map(|node| node.name.clone()).collect();
+    let output_emissions = collect_output_emissions(bodies, &strings);
 
     let help_ids: Vec<String> = strings
         .iter()
@@ -866,6 +1271,11 @@ pub fn render_spec_body(
         );
         for sid in &help_ids {
             if let Some(node) = nodes_by_id.get(sid.as_str()) {
+                for annotation in
+                    emission_annotations(&node.name, output_emissions.get(sid.as_str()))
+                {
+                    lines.push(format!("- {} {}", qualified_ref(sid), annotation));
+                }
                 lines.push(rendered_string(node));
             }
         }
@@ -962,6 +1372,9 @@ pub fn render_spec_body(
                     rendered_string(node),
                     suffix
                 ));
+                for annotation in emission_annotations(&node.name, output_emissions.get(*sid)) {
+                    lines.push(format!("- {} {}", qualified_ref(sid), annotation));
+                }
             }
         }
     }
@@ -974,6 +1387,9 @@ pub fn render_spec_body(
                     qualified_ref(sid),
                     rendered_string(node)
                 ));
+                for annotation in emission_annotations(&node.name, output_emissions.get(*sid)) {
+                    lines.push(format!("- {} {}", qualified_ref(sid), annotation));
+                }
             }
         }
     }
@@ -986,6 +1402,9 @@ pub fn render_spec_body(
                     qualified_ref(sid),
                     rendered_string(node)
                 ));
+                for annotation in emission_annotations(&node.name, output_emissions.get(*sid)) {
+                    lines.push(format!("- {} {}", qualified_ref(sid), annotation));
+                }
             }
         }
     }
@@ -1177,5 +1596,87 @@ mod tests {
         assert!(first.contains("0x0a and 0x0d"));
         let no_negative = render_spec_body(&graph, &bodies, false);
         assert!(!no_negative.contains("No imports observed in categories"));
+    }
+
+    fn spec_body_with_call(call: &str) -> String {
+        let graph = spec_graph();
+        let bodies = BTreeMap::from([(
+            "fn:0x1000".to_string(),
+            BodyRecord {
+                text: format!("{call}\n"),
+                status: "complete".to_string(),
+                assumes: Vec::new(),
+                untrusted: true,
+            },
+        )]);
+        render_spec_body(&graph, &bodies, false)
+    }
+
+    #[test]
+    fn spec_annotates_exact_output_newline_semantics_for_known_calls() {
+        let literal = r#"Usage: sample [OPTIONS]\n  -u, --upper  Upper\n"#;
+        let cases = [
+            (
+                format!("fputs(\"{literal}\", stderr);"),
+                "observed `fputs` to `stderr`",
+                "literal bytes verbatim, no extra trailing newline added",
+                "literal already ends with `\\n`",
+            ),
+            (
+                "fwrite(\"Usage: sample [OPTIONS]\" /* 0x2000, truncated, 64 bytes */, 1, 48, stdout);"
+                    .to_string(),
+                "observed `fwrite` to `stdout`",
+                "literal bytes verbatim, no extra trailing newline added",
+                "literal already ends with `\\n`",
+            ),
+            (
+                format!("printf(\"%s\", \"{literal}\");"),
+                "observed `printf` to `stdout`",
+                "literal bytes verbatim, no extra trailing newline added",
+                "literal already ends with `\\n`",
+            ),
+            (
+                format!("fprintf(stderr, \"%s\", \"{literal}\");"),
+                "observed `fprintf` to `stderr`",
+                "literal bytes verbatim, no extra trailing newline added",
+                "literal already ends with `\\n`",
+            ),
+            (
+                format!("puts(\"{literal}\");"),
+                "observed `puts` in [fn:0x1000]",
+                "literal bytes then appends exactly one `\\n`",
+                "literal itself also ends with `\\n`",
+            ),
+        ];
+        for (call, observed, action, ending) in cases {
+            let body = spec_body_with_call(&call);
+            assert!(
+                body.contains("Output semantics"),
+                "missing annotation for {call}"
+            );
+            assert!(body.contains(observed), "missing `{observed}` in {body}");
+            assert!(body.contains(action), "missing `{action}` in {body}");
+            assert!(body.contains(ending), "missing `{ending}` in {body}");
+            assert!(!body.contains("without a trailing newline"), "{body}");
+            assert!(!body.contains("no trailing newline"), "{body}");
+        }
+    }
+
+    #[test]
+    fn spec_does_not_speculate_for_unrecognized_or_formatting_calls() {
+        let literal = r#"Usage: sample [OPTIONS]\n  -u, --upper  Upper\n"#;
+        for call in [
+            format!("custom_emit(\"{literal}\");"),
+            format!("write(1, \"{literal}\", 48);"),
+            format!("fprintf(stderr, \"{literal}\");"),
+            format!("printf(\"%s %s\", \"{literal}\", x);"),
+        ] {
+            let body = spec_body_with_call(&call);
+            assert!(
+                !body.contains("Output semantics"),
+                "unexpected annotation for {call}: {body}"
+            );
+            assert!(body.contains("<untrusted_text kind=\"string\" id=\"str:0x2000\">"));
+        }
     }
 }

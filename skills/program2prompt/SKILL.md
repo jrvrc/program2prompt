@@ -40,7 +40,7 @@ Default direction is `forward`; all `build` invocations accept `--tokenizer heur
 
 ### Prompt style selection → `--style code|spec|hybrid`
 
-`--style code` (default) keeps the code/digest prompt. Use `--style spec` for an ultra-compact deterministic interface/constants/capabilities/hints specification (token-budget-friendly, no bodies copied; not with `--mode map-reduce`). Use `--style hybrid` to prepend the compact spec header to the budgeted code/digest prompt when you need both interface clarity and code-level ordering precision; header tokens are reserved from `--budget`. `plan.json` and prompt headers record `style`.
+`--style code` (default) keeps the code/digest prompt. Use `--style spec` for an ultra-compact deterministic interface/constants/capabilities/hints specification (token-budget-friendly, no bodies copied; not with `--mode map-reduce`). Spec/hybrid lift exact output-newline semantics when a literal is visibly passed to `fputs`/`fwrite`/`printf("%s", ...)`/`fprintf(..., "%s", ...)` (verbatim, no extra trailing newline added) or `puts` (appends one `\n`); unrecognized/indirect output paths are not annotated speculatively. Use `--style hybrid` to prepend the compact spec header to the budgeted code/digest prompt when you need both interface clarity and code-level ordering precision; header tokens are reserved from `--budget`. `plan.json` and prompt headers record `style`.
 
 ### 1. Unknown binary triage → `skeleton`
 
