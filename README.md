@@ -116,10 +116,8 @@ such as GNU grep.
   to external services, use a local model or offline flow for confidential
   targets, and do not send material without authorization.
 - **Current compatibility limits.** `v0.5.0` is verified on x86-64 Linux ELF
-  binaries. Other formats (ARM64 ELF, PE, Mach-O) depend on pinned `zword
-  0.2.6` support and are not covered by repository fixtures or tests yet:
-  cross-compilers and non-x86_64 Rust targets were unavailable in this
-  environment, so only x86-64 Linux ELF was tested.
+  binaries (on a Linux host). ARM64 ELF, PE, and Mach-O targets are not yet
+  covered by repository fixtures or tests.
 - **User-supplied signature sets.** `--sig-db` accepts only user-supplied
   `zword` library signature set files (regular, non-symlink, bounded regular
   files); `program2prompt` never bundles third-party or system-library
