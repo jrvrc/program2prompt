@@ -28,10 +28,13 @@ inference step is non-deterministic.
   (`sig_db_sha256` is empty).
 - **Verified binary path:** real-binary extraction, planning, and rendering
   have been verified against x86-64 Linux ELF binaries (including
-  `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures). Other
-  formats and architectures are not yet covered by repository fixtures or
-  tests; validating them is planned for `v0.5.0` in
-  [`ROADMAP.md`](ROADMAP.md).
+  `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures).
+  Additional ARM64 ELF, Windows PE, and macOS Mach-O validation could not be
+  run in the `v0.5.0` build environment because no cross-compilers
+  (`aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`, `zig`, `clang`) or
+  non-x86_64 Rust targets were installed; only x86-64 Linux ELF is verified
+  and no cross-format fixtures are committed. See
+  [`docs/zword-cli.md`](docs/zword-cli.md).
 - **Offline boundary:** all implemented commands are local; the pipeline does
   not make network calls or invoke an LLM API.
 
@@ -110,10 +113,11 @@ such as GNU grep.
   or sensitive data from the target binary. Review prompts before sending them
   to external services, use a local model or offline flow for confidential
   targets, and do not send material without authorization.
-- **Current compatibility limits.** `v0.4.0` is verified on x86-64 Linux ELF
-  binaries; other formats and architectures depend on pinned `zword 0.2.6`
-  support and are not yet covered by repository fixtures or tests. No
-  signature database is applied yet (`sig_db_sha256` is empty).
+- **Current compatibility limits.** `v0.5.0` is verified on x86-64 Linux ELF
+  binaries. Other formats (ARM64 ELF, PE, Mach-O) depend on pinned `zword
+  0.2.6` support and are not covered by repository fixtures or tests yet:
+  cross-compilers and non-x86_64 Rust targets were unavailable in this
+  environment, so only x86-64 Linux ELF was tested.
 - **LLM output remains untrusted.** `check-citations` verifies that cited IDs
   exist in the extracted database; it does not prove that the surrounding
   analysis is correct. Review model output before relying on it.
@@ -134,9 +138,10 @@ such as GNU grep.
 - For offline/CI use, recorded normalized fixtures can be supplied with
   `--fixture` instead of `zword`.
 - The real-binary path is currently verified on x86-64 Linux ELF binaries.
-  Other formats/architectures depend on pinned `zword 0.2.6` support and are
-  not yet validated by repository fixtures or tests (see
-  [`ROADMAP.md`](ROADMAP.md), `v0.5.0`).
+  ARM64 ELF, Windows PE, and macOS Mach-O were not testable here because no
+  cross-compilers or non-x86_64 Rust targets were installed; they remain
+  unvalidated by repository fixtures or tests (see
+  [`docs/zword-cli.md`](docs/zword-cli.md)).
 
 ### Building from source
 

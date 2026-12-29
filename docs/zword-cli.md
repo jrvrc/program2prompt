@@ -100,6 +100,30 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   functions have `library: false` and `sig_db_sha256` is empty. `libsig-*`
   commands are not invoked by the adapter.
 
+## Format validation status (v0.5.0)
+
+`zword 0.2.6` CLI help advertises ELF, PE, and Mach-O inputs (for example
+`symbols` pages ELF/Mach-O symbol tables and `strings-build` scans stored ELF,
+PE, or Mach-O images). However, the verified real-binary baseline for this
+adapter remains **x86-64 Linux ELF** only. An attempt to validate additional
+self-owned C/Rust samples failed at the toolchain availability step in this
+environment:
+
+- **ARM64 Linux ELF**: no `aarch64-linux-gnu-gcc`, no installed
+  `aarch64-unknown-linux-gnu` Rust target; not compiled or validated.
+- **Windows PE (`x86_64`)**: no `x86_64-w64-mingw32-gcc` or installed
+  `x86_64-pc-windows-gnu` Rust target; not compiled or validated.
+- **macOS Mach-O (`x86_64` or `arm64`)**: no `clang`/`zig`/Mach-O linker or
+  installed Apple Rust target; not compiled or validated.
+
+`aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`, `zig`, and `clang` were all
+absent from `PATH`; `rustup target list --installed` showed only
+`x86_64-unknown-linux-gnu`. No heavy cross-toolchains were installed, no
+proprietary or system binaries were committed, and no cross-format fixtures
+were added. Do not claim ARM64/PE/Mach-O support until compiled self-owned
+samples pass extraction, planning, rendering, and determinism checks on the
+pinned `zword 0.2.6` CLI.
+
 ## Normalization and determinism rules
 
 - `complete` / `partial`: The normalized function status is derived from the
