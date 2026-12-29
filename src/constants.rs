@@ -1,3 +1,14 @@
+// Published-standard constant indicators (self-owned pattern table; no
+// third-party rule packs or implementation code copied). Sources:
+// - IEEE 802.3 Ethernet CRC-32 (reflected 0xEDB88320 / normal 0x04C11DB7);
+//   table prefixes derived with the standard 8-bit table recurrence.
+// - RFC 3720 / RFC 3385 CRC-32C Castagnoli polynomial.
+// - FIPS 180-4 SHA-256 initial hash values and round constants.
+// - RFC 1321 MD5 initial state.
+// - FIPS 197 AES forward S-box prefix.
+// - RFC 8439 ChaCha20 sigma constant.
+// Matches are heuristic indicators only, not proof of algorithm usage.
+
 use serde::{Deserialize, Serialize};
 
 use crate::elf::ElfImage;
