@@ -65,7 +65,7 @@ Binary
 |---|---|---|---|---|
 | **Target input** | Compiled binaries via `zword` (or normalized JSON fixtures) | Live binary/decompiler sessions driven by tools | Source repositories and text trees | Decompiler exports/project dumps |
 | **Determinism (byte-for-byte reproducibility)** | **Yes** before inference: pinned tools, sorted canonical IDs, deterministic SCCs/plans/rendering | Typically session-, tool-, and model-dependent | Packing can be deterministic, but input is source rather than binary analysis | Depends on tool settings, plugins, timestamps, and export formatting |
-| **Token budgeting (exact BPE vs reactive vs none)** | Pre-computed counts with exact BPE (`cl100k`, `o200k`) or deterministic heuristic (`p2p-heuristic`); enforced across all prompt artifacts | Reactive tool/context loops; budget is usually implicit in context limits | File/tree selection with approximate or heuristic token estimates | Usually none; consumers truncate or split manually |
+| **Token budgeting (exact BPE vs reactive vs none)** | Pre-computed counts with exact BPE (`cl100k`, `o200k`) or deterministic heuristic (`p2p-heuristic`); enforced during planning (and optionally strict in `pack-reduce`) | Reactive tool/context loops; budget is usually implicit in context limits | File/tree selection with approximate or heuristic token estimates | Usually none; consumers truncate or split manually |
 | **Graph topology (Tarjan SCC, thunk collapsing)** | Canonical call/xref graph, Tarjan SCC condensation DAG, import-thunk collapsing in prompts, categorized imports | Tool-driven incremental discovery; topology depends on agent queries | Filesystem/module dependency structure when available, not binary call graphs | Text/address listings; SCC condensation and thunk-aware prompt edges are not typically provided |
 | **Stripped binary recovery (`entry_callback`)** | Infers CRT startup callback edges (for example `_start` → `main`) and resolves `--seed entry` into app functions | Can discover dynamically through interaction, but not as a deterministic precomputed artifact | Not applicable to compiled binaries | Requires symbols, manual analysis, or extra plugins |
 | **Prompt-injection defense** | Top-level trust framing, compact inline escaping, and balanced escaped `<untrusted_text>` fences | Tool results may be inserted into model context without binary-specific fencing | Usually file delimiters, not adversarial binary-string handling | Raw strings and decompiler text are often passed through verbatim |
@@ -278,14 +278,13 @@ program2prompt build /usr/bin/grep \
   --out ./string_callers
 ```
 
-`--seed` accepts `entry`, app function IDs, CRT entrypoint IDs with an
-`entry_callback` to an app function, and `imp:*`, `str:*`, or `glb:*` node IDs.
-Non-app seeds resolve deterministically to the app functions that directly
-reference/call them (including one hop through `thunk` nodes for `imp:*`);
-seeded thunk/direct edges to the sink or string are preserved in the rendered
-edges. An unknown or unreferenced seed fails with a clear error. `plan.json`
-records canonical, sorted, deduplicated `requested_seeds`, `resolved_seeds`,
-and `direction`.
+`--seed` accepts `entry`, app function IDs (`fn:0x...`), CRT entrypoints with an
+`entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs.
+Non-app seeds resolve deterministically to directly referencing/calling app
+functions (plus one hop through `thunk` for `imp:*`); seeded thunk/direct edges
+to the sink or string are preserved in rendered edges. Unknown or unreferenced
+seeds fail. `plan.json` records canonical, sorted, deduplicated
+`requested_seeds`, `resolved_seeds`, and `direction`.
 
 Oversized function bodies do not stall a slice. When a selected function
 exceeds the remaining budget, the planner renders a deterministic **digest**
@@ -320,19 +319,11 @@ program2prompt build /usr/bin/grep \
   --out ./focused_out
 ```
 
-Sink-oriented slicing can start from a sink/import and walk callers backward.
-On `/usr/bin/grep`, this resolves `imp:getopt_long` to `fn:0x5120` and keeps
-the seeded thunk/direct call edge `fn:0x5120 -> imp:getopt_long (call via
-fn:0x4a50)`:
-
-```bash
-program2prompt build /usr/bin/grep \
-  --mode slice \
-  --seed imp:getopt_long \
-  --direction backward \
-  --budget 8000 \
-  --out ./getopt_callers
-```
+Sink-oriented slicing can start from a sink/import and walk callers backward;
+see the backward `--seed imp:getopt_long` example in Workflow 2. On
+`/usr/bin/grep`, it resolves `imp:getopt_long` to `fn:0x5120` and keeps the
+seeded thunk/direct call edge `fn:0x5120 -> imp:getopt_long (call via
+fn:0x4a50)`.
 
 Every `plan.json` includes explicit `pruning` accounting so omissions are never
 silent. Real `/usr/bin/grep` focused-skeleton accounting (`--mode skeleton
@@ -371,7 +362,7 @@ The accounting invariants are exact (`sink_xrefs` corresponds to the
 
 The rendered prompt header includes a concise one-line `- pruning:` summary
 with the same counts and focus totals. For the `/usr/bin/grep` backward
-`imp:getopt_long` slice above, `plan.json` records `resolved_seeds:
+`imp:getopt_long` slice in Workflow 2, `plan.json` records `resolved_seeds:
 ["fn:0x5120"]`, `estimated_tokens: 7988 / 8000`, and
 `full=0 digest=1 stub=0 omitted=292 total_app_functions=293`,
 `edges_included=78 edges_stubbed=30 edges_omitted=1084 total_edges=1192`.
@@ -419,6 +410,7 @@ the reduce prompt with `pack-reduce`:
 mkdir -p ./mr_out/summaries
 # Write ./mr_out/summaries/001.json, 002.json, ... (one per leaf step ID)
 
+# ./triage_out/program.db is created by the extract command shown in Workflow 4
 program2prompt pack-reduce \
   --db ./triage_out/program.db \
   --plan ./mr_out/plan.json \
@@ -592,7 +584,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
 | `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs (`fn:0x...`), `crt` entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
 | `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
-| `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values are the `IMPORT_CATEGORIES`. |
+| `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values: `filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`, `runtime`, `other`. |
 | `--sink <id>` | `build` | Repeatable; existing node ID | Prioritize functions on shortest paths to explicitly matching sink nodes during `slice`/`skeleton` body allocation. Unknown IDs fail. |
 | `--kind <kind>` | `diff` | `auto` (default), `graph`, `plan` | Auto-detects graph vs plan JSON artifacts; forcing `--kind` parses both files as that type. |
 | `--format <format>` | `diff` | `json` (default), `text` | Deterministic canonical JSON or human-readable text output. |
