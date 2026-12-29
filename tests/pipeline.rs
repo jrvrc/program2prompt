@@ -2457,6 +2457,13 @@ fn raw_byte_constant_scanner_detects_crc32_without_decompiled_text() {
     let temp = TempDir::new().unwrap();
     let mut ro = b"data-prefix\0".to_vec();
     ro.extend_from_slice(&0xEDB8_8320u32.to_le_bytes());
+    ro.extend_from_slice(&0x6A09_E667u32.to_le_bytes()); // SHA-256 H0
+    ro.extend_from_slice(&0x6745_2301u32.to_le_bytes()); // MD5 A
+    ro.extend_from_slice(&[
+        0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab,
+        0x76,
+    ]); // AES S-box prefix
+    ro.extend_from_slice(b"expand 32-byte k"); // ChaCha20 sigma
     ro.push(0);
     let binary_bytes = minimal_elf64(&[(0x400000, 4, &ro)]);
     let input = temp.path().join("crc.elf");
@@ -2487,11 +2494,35 @@ fn raw_byte_constant_scanner_detects_crc32_without_decompiled_text() {
         serde_json::to_string_pretty(&fixture_json).unwrap(),
     )
     .unwrap();
-    let out = temp.path().join("out");
-    let output = run_build_with_extra_args(&input, &fixture, 100_000, &[], &out);
+    let out_a = temp.path().join("out-a");
+    let store_a = temp.path().join("store-a");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        100_000,
+        &["--store", store_a.to_str().unwrap()],
+        &out_a,
+    );
     assert_success(&output);
+    let out_b = temp.path().join("out-b");
+    let store_b = temp.path().join("store-b");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        100_000,
+        &["--store", store_b.to_str().unwrap()],
+        &out_b,
+    );
+    assert_success(&output);
+    for name in ["graph.json", "plan.json", "prompt-001.md"] {
+        assert_eq!(
+            sha256_hex(&read(&out_a.join(name))),
+            sha256_hex(&read(&out_b.join(name))),
+            "{name} differs between fresh-store constant scanner runs"
+        );
+    }
     let graph: Graph =
-        serde_json::from_str(&fs::read_to_string(out.join("graph.json")).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(out_a.join("graph.json")).unwrap()).unwrap();
     let hit = graph
         .constant_matches
         .iter()
@@ -2500,10 +2531,36 @@ fn raw_byte_constant_scanner_detects_crc32_without_decompiled_text() {
     assert_eq!(hit.kind, "constant_match");
     assert_eq!(hit.provenance, "binary_bytes_pattern");
     assert!(hit.heuristic);
-    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    let prompt = fs::read_to_string(out_a.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("## Constant matches (heuristic indicators)"));
     assert!(prompt.contains("0xedb88320"));
     assert!(prompt.contains("binary_bytes_pattern"));
+    for algorithm in ["crc32_ieee_802_3", "sha256", "md5", "aes_sbox", "chacha20"] {
+        assert!(
+            prompt.contains(&format!("`{algorithm}`")),
+            "missing {algorithm} constant in prompt"
+        );
+    }
+    assert!(prompt.contains("CRC-32 polynomial constant indicator"));
+    assert!(prompt.contains("SHA-256 constant indicator"));
+    assert!(prompt.contains("MD5 constant indicator"));
+    assert!(prompt.contains("AES S-box constant indicator"));
+    assert!(prompt.contains("ChaCha20 constant indicator"));
+    assert!(prompt.contains(
+        "bit-order/reflection (refin/refout), init, and xorout are NOT proven by this match alone"
+    ));
+    assert!(prompt
+        .contains("heuristic constant indicator; does not prove full parameters or runtime usage"));
+    for forbidden in [
+        "reflected (LSB-first)",
+        "normal (MSB-first)",
+        "reflected equivalent",
+    ] {
+        assert!(
+            !prompt.contains(forbidden),
+            "prompt nudges CRC parameterization with `{forbidden}`"
+        );
+    }
 }
 
 #[test]

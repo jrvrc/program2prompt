@@ -498,7 +498,7 @@ pub(crate) fn constant_match_line(matched: &ConstantMatch) -> String {
         matched.section.as_str()
     };
     format!(
-        "- `{}` `{}` ({}) — {} (file offset `0x{:x}`, virtual address `0x{:x}`, section `{}`; kind `{}`; provenance `{}`; heuristic indicator only, not proof of usage)",
+        "- `{}` `{}` ({}) — {} (file offset `0x{:x}`, virtual address `0x{:x}`, section `{}`; kind `{}`; provenance `{}`; heuristic constant indicator; does not prove full parameters or runtime usage)",
         matched.algorithm,
         matched.constant,
         matched.byte_order,

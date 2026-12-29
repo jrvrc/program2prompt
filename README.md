@@ -734,8 +734,10 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 - **`spec`**: One deterministic, zero-LLM lifted reconstruction specification
   derived from the graph + bodies: `getopt`/`getopt_long` optstrings and
   option names, usage/help text, `getenv` keys, short call-context literals
-  (`"-"`, `"rb"`, format fragments), recognized standard constants from raw-byte
-  scanning, error/format strings with conservative exit-code links, exact
+  (`"-"`, `"rb"`, format fragments), recognized standard constant indicators
+  from raw-byte scanning (neutral labels; CRC-32/CRC-32C matches do not prove
+  bit-order/reflection (refin/refout), init, or xorout), error/format strings
+  with conservative exit-code links, exact
   output-newline semantics when a literal is visibly passed to a known output
   call (`fputs`/`fwrite`/`printf("%s", ...)`/`fprintf(..., "%s", ...)` emit
   literal bytes verbatim with no extra trailing newline added; `puts` appends
@@ -763,7 +765,10 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   matches for published-standard CRC32/CRC32C/SHA-256/MD5/AES/ChaCha20
   constants in mapped read-only bytes; sorted by `(algorithm, offset)` with
   `kind: "constant_match"`, `provenance: "binary_bytes_pattern"`, and
-  `heuristic: true` — indicators only, not proof of usage), and `stats`.
+  `heuristic: true` — heuristic constant indicators only, not proof of full
+  parameters, runtime usage, or reachability; CRC-32/CRC-32C labels explicitly
+  state that bit-order/reflection (refin/refout), init, and xorout are not
+  proven by the match alone), and `stats`.
   Canonical node IDs use
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.

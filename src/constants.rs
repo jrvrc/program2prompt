@@ -7,7 +7,8 @@
 // - RFC 1321 MD5 initial state.
 // - FIPS 197 AES forward S-box prefix.
 // - RFC 8439 ChaCha20 sigma constant.
-// Matches are heuristic indicators only, not proof of algorithm usage.
+// Matches are heuristic constant indicators only; they do not prove full
+// parameters or runtime usage.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,8 +16,9 @@ use crate::elf::ElfImage;
 
 /// A deterministic raw-byte match for a published-standard constant.
 ///
-/// Matches are heuristic indicators only: seeing a constant's bytes in a
-/// mapped read-only segment does not prove the algorithm is used or reachable.
+/// Matches are heuristic constant indicators only: seeing a constant's bytes
+/// in a mapped read-only segment does not prove full parameters or runtime
+/// usage.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConstantMatch {
     pub kind: String,
@@ -86,25 +88,34 @@ fn raw_pattern(
 fn standard_patterns() -> Vec<Pattern> {
     let mut patterns = Vec::new();
 
-    // IEEE 802.3 CRC-32 (zlib crc32) reflected and normal polynomials.
+    // IEEE 802.3 CRC-32 (zlib crc32) polynomial and table-prefix bytes.
+    // Labels are deliberately neutral about CRC parameterization: the matched
+    // constant alone does not prove bit order/reflection, init, or xorout.
+    const CRC32_CAVEAT: &str =
+        "bit-order/reflection (refin/refout), init, and xorout are NOT proven by this match alone";
+    let crc32_poly_label =
+        format!("CRC-32 polynomial constant indicator (IEEE 802.3; {CRC32_CAVEAT})");
+    let crc32_table_label = format!(
+        "CRC-32 table-prefix constant indicator (IEEE 802.3, 4 entries, LE; {CRC32_CAVEAT})"
+    );
     u32_patterns(
         &mut patterns,
         "crc32_ieee_802_3",
-        "IEEE 802.3 CRC-32 reflected (LSB-first) polynomial",
+        &crc32_poly_label,
         0xEDB8_8320,
         true,
     );
     u32_patterns(
         &mut patterns,
         "crc32_ieee_802_3",
-        "IEEE 802.3 CRC-32 normal (MSB-first) polynomial (reflected equivalent 0xedb88320)",
+        &crc32_poly_label,
         0x04C1_1DB7,
         true,
     );
     raw_pattern(
         &mut patterns,
         "crc32_ieee_802_3",
-        "IEEE 802.3 CRC-32 standard reflected table prefix (4 entries, LE)",
+        &crc32_table_label,
         "table-prefix-reflected-4",
         "le",
         &[
@@ -115,7 +126,7 @@ fn standard_patterns() -> Vec<Pattern> {
     raw_pattern(
         &mut patterns,
         "crc32_ieee_802_3",
-        "IEEE 802.3 CRC-32 standard normal table prefix (4 entries, LE; reflected equivalent 0xedb88320)",
+        &crc32_table_label,
         "table-prefix-normal-4",
         "le",
         &[
@@ -125,17 +136,19 @@ fn standard_patterns() -> Vec<Pattern> {
     );
 
     // Castagnoli CRC-32C.
+    let crc32c_label =
+        format!("CRC-32C polynomial constant indicator (Castagnoli; {CRC32_CAVEAT})");
     u32_patterns(
         &mut patterns,
         "crc32c_castagnoli",
-        "CRC-32C Castagnoli reflected polynomial",
+        &crc32c_label,
         0x82F6_3B78,
         true,
     );
     u32_patterns(
         &mut patterns,
         "crc32c_castagnoli",
-        "CRC-32C Castagnoli normal polynomial",
+        &crc32c_label,
         0x1EDC_6F41,
         true,
     );
@@ -155,7 +168,7 @@ fn standard_patterns() -> Vec<Pattern> {
         u32_patterns(
             &mut patterns,
             "sha256",
-            &format!("FIPS 180-4 SHA-256 initial hash value H{index}"),
+            &format!("SHA-256 constant indicator (FIPS 180-4 initial hash value H{index})"),
             *value,
             true,
         );
@@ -166,7 +179,7 @@ fn standard_patterns() -> Vec<Pattern> {
         u32_patterns(
             &mut patterns,
             "sha256",
-            &format!("FIPS 180-4 SHA-256 round constant K[{index}]"),
+            &format!("SHA-256 constant indicator (FIPS 180-4 round constant K[{index}])"),
             *value,
             true,
         );
@@ -179,7 +192,7 @@ fn standard_patterns() -> Vec<Pattern> {
         u32_patterns(
             &mut patterns,
             "md5",
-            &format!("RFC 1321 MD5 initial state {name}"),
+            &format!("MD5 constant indicator (RFC 1321 initial state {name})"),
             *value,
             true,
         );
@@ -189,7 +202,7 @@ fn standard_patterns() -> Vec<Pattern> {
     raw_pattern(
         &mut patterns,
         "aes_sbox",
-        "FIPS 197 AES S-box prefix (first 16 bytes)",
+        "AES S-box constant indicator (FIPS 197 forward S-box prefix, first 16 bytes)",
         "637c777bf26b6fc53001672bfed7ab76",
         "prefix",
         &[
@@ -202,7 +215,7 @@ fn standard_patterns() -> Vec<Pattern> {
     raw_pattern(
         &mut patterns,
         "chacha20",
-        "RFC 8439 ChaCha20 sigma constant",
+        "ChaCha20 constant indicator (RFC 8439 sigma constant)",
         "expand 32-byte k",
         "bytes",
         b"expand 32-byte k",
@@ -354,6 +367,52 @@ mod tests {
             .collect();
         for expected in ["sha256", "md5", "aes_sbox", "chacha20", "crc32c_castagnoli"] {
             assert!(algorithms.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn constant_labels_are_neutral_and_factual() {
+        let patterns = standard_patterns();
+        let caveat = "bit-order/reflection (refin/refout), init, and xorout are NOT proven by this match alone";
+        for pattern in &patterns {
+            assert!(
+                pattern.label.contains("constant indicator"),
+                "label is not marked as a constant indicator: {}",
+                pattern.label
+            );
+            for forbidden in ["reflected", "normal", "MSB-first", "LSB-first", "proved"] {
+                assert!(
+                    !pattern.label.contains(forbidden),
+                    "label nudges parameterization with `{forbidden}`: {}",
+                    pattern.label
+                );
+            }
+            if pattern.algorithm.starts_with("crc32") {
+                assert!(
+                    pattern.label.contains(caveat),
+                    "CRC label lacks parameter caveat: {}",
+                    pattern.label
+                );
+            } else {
+                assert!(
+                    !pattern.label.contains(caveat),
+                    "non-CRC label unexpectedly has CRC caveat: {}",
+                    pattern.label
+                );
+            }
+        }
+        for expected in [
+            "crc32_ieee_802_3",
+            "crc32c_castagnoli",
+            "sha256",
+            "md5",
+            "aes_sbox",
+            "chacha20",
+        ] {
+            assert!(
+                patterns.iter().any(|p| p.algorithm == expected),
+                "missing algorithm pattern {expected}"
+            );
         }
     }
 

@@ -28,11 +28,12 @@ This roadmap covers shipped work through `v0.6.0` and planned work from `v0.7.0`
   verified `zword 0.2.6` 256-byte string-truncation recovery from mapped
   read-only ELF64 bytes with explicit `string_provenance`/`truncated` metadata,
   raw-byte scanning for published-standard CRC32/CRC32C/SHA-256/MD5/AES/ChaCha20
-  constant indicators, `__getdelim` classification normalization, and prompt
+  constant indicators (neutral labels; unproven CRC parameterization is not
+  claimed), `__getdelim` classification normalization, and prompt
   template v7. Round-trip benchmark on the self-owned `xform` fixture verified
   byte-identical fresh-store artifacts across styles; full `--style code`
-  prompts recovered the truncated help literal and CRC32 detection (normal
-  polynomial / table-prefix bytes in `.rodata`) while remaining compact in
+  prompts recovered the truncated help literal and CRC-32 constant indicators
+  (polynomial / table-prefix bytes in `.rodata`) while remaining compact in
   `spec`/`hybrid` styles.
 
 Current verified baseline: pinned `zword 0.2.6`, prompt template `7`,
