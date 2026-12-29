@@ -130,6 +130,9 @@ enum Commands {
         binary: PathBuf,
         #[arg(long)]
         budget: usize,
+        /// Separate token budget for the map-reduce reduce step (default: --budget).
+        #[arg(long = "reduce-budget")]
+        reduce_budget: Option<usize>,
         #[arg(long = "seed")]
         seeds: Vec<String>,
         /// Planning mode: auto, full, slice, skeleton, or map-reduce.
@@ -190,9 +193,12 @@ enum Commands {
         /// Record unknown citations in the output instead of failing.
         #[arg(long = "allow-missing-citations")]
         allow_missing_citations: bool,
-        /// Fail if the packed prompt exceeds plan.json's token budget.
+        /// Fail if the packed prompt exceeds the effective reduce budget.
         #[arg(long = "strict-budget")]
         strict_budget: bool,
+        /// Override the reduce token budget recorded in plan.json (default: plan reduce_budget/budget).
+        #[arg(long = "reduce-budget")]
+        reduce_budget: Option<usize>,
     },
     /// Compare two graph.json or plan.json artifacts deterministically.
     Diff {
@@ -378,15 +384,17 @@ fn run_pack_reduce(
     out_path: &Path,
     allow_missing_citations: bool,
     strict_budget: bool,
+    reduce_budget: Option<usize>,
 ) -> Result<()> {
     let options = pack_reduce::PackOptions {
         allow_missing_citations,
         strict_budget,
+        reduce_budget,
     };
     let packed = pack_reduce::pack_reduce_prompt(db_path, plan_path, summaries_dir, &options)?;
     if packed.exceeds_budget {
         eprintln!(
-            "warning: packed reduce prompt uses {} tokens with {} ({}), exceeding plan budget {}",
+            "warning: packed reduce prompt uses {} tokens with {} ({}), exceeding reduce budget {}",
             packed.token_count, packed.tokenizer_name, packed.tokenizer_version, packed.budget
         );
     }
@@ -453,6 +461,7 @@ pub fn run() -> Result<()> {
         Commands::Build {
             binary,
             budget,
+            reduce_budget,
             seeds,
             mode,
             direction,
@@ -481,6 +490,7 @@ pub fn run() -> Result<()> {
                 direction: direction.into(),
                 focus_categories,
                 sinks,
+                reduce_budget,
             },
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),
@@ -492,6 +502,7 @@ pub fn run() -> Result<()> {
             out,
             allow_missing_citations,
             strict_budget,
+            reduce_budget,
         } => run_pack_reduce(
             &db,
             &plan,
@@ -499,6 +510,7 @@ pub fn run() -> Result<()> {
             &out,
             allow_missing_citations,
             strict_budget,
+            reduce_budget,
         ),
         Commands::Diff {
             left,

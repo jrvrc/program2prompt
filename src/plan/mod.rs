@@ -163,6 +163,8 @@ pub struct Plan {
     pub binary: BinaryInfo,
     pub tool: ToolInfo,
     pub budget: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduce_budget: Option<usize>,
     pub estimated_tokens: usize,
     pub full_app_tokens: usize,
     #[serde(default = "default_direction")]
@@ -214,6 +216,7 @@ pub struct PlanOptions {
     pub direction: PlanDirection,
     pub focus_categories: Vec<String>,
     pub sinks: Vec<String>,
+    pub reduce_budget: Option<usize>,
 }
 
 impl Default for PlanOptions {
@@ -223,6 +226,7 @@ impl Default for PlanOptions {
             direction: PlanDirection::Forward,
             focus_categories: Vec::new(),
             sinks: Vec::new(),
+            reduce_budget: None,
         }
     }
 }
@@ -1348,7 +1352,7 @@ pub fn build_plan_with_options(
         let mut plan = build_map_reduce_plan(
             graph,
             bodies,
-            budget,
+            (budget, options.reduce_budget),
             full_cost,
             direction,
             (requested_seeds, resolved_seeds),
@@ -1422,6 +1426,7 @@ pub fn build_plan_with_options(
         binary: graph.binary.clone(),
         tool: graph.tool.clone(),
         budget,
+        reduce_budget: None,
         estimated_tokens,
         full_app_tokens: full_cost,
         direction: direction.as_str().to_string(),
@@ -2664,7 +2669,7 @@ fn trim_reduce_step_to_budget(
             let estimate = estimate_plan_step_with_bodies(graph, bodies, step, tokenizer);
             let min_budget = estimate.saturating_add(MAP_REDUCE_REDUCE_SAFETY_TOKENS);
             bail!(
-                "map-reduce budget {original_budget} is too small for the reduce prompt: minimum budget is {min_budget} tokens"
+                "map-reduce reduce budget {original_budget} is too small for the reduce prompt: minimum budget is {min_budget} tokens"
             );
         }
     }
@@ -2829,14 +2834,16 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
 fn build_map_reduce_plan(
     graph: &Graph,
     bodies: &BTreeMap<String, BodyRecord>,
-    budget: usize,
+    (budget, requested_reduce_budget): (usize, Option<usize>),
     full_cost: usize,
     direction: PlanDirection,
     (requested_seeds, resolved_seeds): (Vec<String>, Vec<String>),
     tokenizer: &dyn Tokenizer,
 ) -> Result<Plan> {
+    let effective_reduce_budget = requested_reduce_budget.unwrap_or(budget);
     let leaf_budget = budget.saturating_sub(MAP_REDUCE_LEAF_SAFETY_TOKENS);
-    let reduce_budget = budget.saturating_sub(MAP_REDUCE_REDUCE_SAFETY_TOKENS);
+    let reduce_planning_budget =
+        effective_reduce_budget.saturating_sub(MAP_REDUCE_REDUCE_SAFETY_TOKENS);
     let scc_groups = ordered_app_scc_groups(graph)?;
     let mut pending: VecDeque<AppSccGroup> = scc_groups.into_iter().collect();
 
@@ -3023,8 +3030,8 @@ fn build_map_reduce_plan(
         graph,
         bodies,
         &mut reduce_step,
-        reduce_budget,
-        budget,
+        reduce_planning_budget,
+        effective_reduce_budget,
         tokenizer,
     )?;
     reduce_step.estimated_tokens =
@@ -3043,6 +3050,7 @@ fn build_map_reduce_plan(
         binary: graph.binary.clone(),
         tool: graph.tool.clone(),
         budget,
+        reduce_budget: Some(effective_reduce_budget),
         estimated_tokens,
         full_app_tokens: full_cost,
         direction: direction.as_str().to_string(),

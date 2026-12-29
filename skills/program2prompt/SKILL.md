@@ -90,9 +90,11 @@ program2prompt diff ./left/graph.json ./right/graph.json \
 
 ```bash
 program2prompt build /path/to/binary \
-  --mode map-reduce --budget 8000 --tokenizer cl100k \
+  --mode map-reduce --budget 8000 --reduce-budget 16000 --tokenizer cl100k \
   --out ./mr_out
 ```
+
+`--budget` is the leaf budget; `--reduce-budget` sets the reduce step budget and defaults to `--budget`. Both are recorded in `plan.json` (`budget`, `reduce_budget`) and shown in the `prompt-reduce.md` header.
 
 This emits leaf prompts `prompt-001.md` … `prompt-NNN.md` and `prompt-reduce.md`, with `plan.json` listing every step and `leaf_step_ids` on the reduce step. Run each leaf prompt externally through your LLM. Each leaf must return exactly this JSON schema (no missing or extra fields; `step_id` must match the leaf step ID):
 
@@ -110,7 +112,7 @@ program2prompt pack-reduce \
   --out ./mr_out/prompt-reduce-packed.md
 ```
 
-`pack-reduce` requires a `map-reduce` plan with `prompt-reduce.md` beside it and an extraction DB (create one with `program2prompt extract <binary> --db <path>`). It validates the six-field schema and citations, fences summaries as `<untrusted_text kind="leaf_summary" id="...">`, and re-counts tokens using the plan's tokenizer. Missing citations fail by default; `--allow-missing-citations` records them in a warnings section instead. Exceeding `token_budget` warns by default and still writes; `--strict-budget` fails instead. If even a digest cannot fit during planning, map-reduce fails and names the minimum budget.
+`pack-reduce` requires a `map-reduce` plan with `prompt-reduce.md` beside it and an extraction DB (create one with `program2prompt extract <binary> --db <path>`). It validates the six-field schema and citations, fences summaries as `<untrusted_text kind="leaf_summary" id="...">`, and re-counts tokens using the plan's tokenizer. Missing citations fail by default; `--allow-missing-citations` records them in a warnings section instead. Exceeding the effective reduce budget (`--reduce-budget` override, else plan `reduce_budget`/`budget`) warns by default and still writes; `--strict-budget` fails instead. If even a digest cannot fit during planning, map-reduce fails and names the minimum budget.
 
 ## Reading pruning accounting honestly
 

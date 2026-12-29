@@ -376,6 +376,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
     assert_eq!(plan.mode, "map-reduce");
     assert_eq!(plan.tool.prompt_template_version, "6");
     assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
+    assert_eq!(plan.reduce_budget, Some(budget));
     assert!(plan.steps.len() > 2);
     assert_eq!(plan.steps.last().unwrap().step_id, "reduce");
     let leaves = &plan.steps[..plan.steps.len() - 1];
@@ -439,6 +440,8 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
     assert_eq!(leaf_nodes, all_app);
 
     let reduce_prompt = fs::read_to_string(first.join("prompt-reduce.md")).unwrap();
+    assert!(reduce_prompt.contains(&format!("- leaf_budget: `{budget}`")));
+    assert!(reduce_prompt.contains(&format!("- reduce_budget: `{budget}`")));
     assert!(reduce_prompt.contains("## Leaf summary slots"));
     for field in [
         "\"step_id\"",
@@ -2020,6 +2023,7 @@ fn pack_reduce_validates_schema_citations_fencing_and_budget() {
     let mut tiny_plan: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&plan_path).unwrap()).unwrap();
     tiny_plan["budget"] = serde_json::json!(10);
+    tiny_plan.as_object_mut().unwrap().remove("reduce_budget");
     let tiny_plan_path = mr_out.join("plan-tiny.json");
     fs::write(
         &tiny_plan_path,
@@ -2059,6 +2063,78 @@ fn pack_reduce_validates_schema_citations_fencing_and_budget() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("exceeding plan budget 10"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exceeding reduce budget 10"));
     assert!(!tiny_strict_out.exists());
+
+    // Explicit --reduce-budget override wins over plan.json's recorded budget.
+    let override_strict_out = temp.path().join("override-strict.md");
+    let output = Command::new(binary_path())
+        .arg("pack-reduce")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--plan")
+        .arg(&plan_path)
+        .arg("--summaries")
+        .arg(&valid_dir)
+        .arg("--out")
+        .arg(&override_strict_out)
+        .arg("--reduce-budget")
+        .arg("10")
+        .arg("--strict-budget")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exceeding reduce budget 10"));
+    assert!(!override_strict_out.exists());
+
+    let override_ok_out = temp.path().join("override-ok.md");
+    let output = Command::new(binary_path())
+        .arg("pack-reduce")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--plan")
+        .arg(&plan_path)
+        .arg("--summaries")
+        .arg(&valid_dir)
+        .arg("--out")
+        .arg(&override_ok_out)
+        .arg("--reduce-budget")
+        .arg("100000")
+        .arg("--strict-budget")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("budget=100000"));
+    assert!(override_ok_out.exists());
+}
+
+#[test]
+fn map_reduce_supports_explicit_reduce_budget_header_and_plan_recording() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-reduce-budget-binary");
+    let fixture = fixture_path("large.json");
+    let out = temp.path().join("mr-reduce-budget");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture,
+        2000,
+        &["--mode", "map-reduce", "--reduce-budget", "5000"],
+        &out,
+    );
+    assert_success(&output);
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.budget, 2000);
+    assert_eq!(plan.reduce_budget, Some(5000));
+    let reduce = plan.steps.last().unwrap();
+    assert_eq!(reduce.step_id, "reduce");
+    assert!(reduce.estimated_tokens <= 5000);
+    for leaf in &plan.steps[..plan.steps.len() - 1] {
+        assert!(leaf.estimated_tokens <= 2000);
+    }
+    let reduce_prompt = fs::read_to_string(out.join("prompt-reduce.md")).unwrap();
+    assert!(reduce_prompt.contains("- token_budget: `2000`"));
+    assert!(reduce_prompt.contains("- leaf_budget: `2000`"));
+    assert!(reduce_prompt.contains("- reduce_budget: `5000`"));
+    assert!(reduce_prompt.contains(&format!("`{}`", plan.tool.prompt_template_sha256)));
 }

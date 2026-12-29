@@ -527,6 +527,10 @@ fn plan_metadata_fields(plan: &Plan) -> Result<BTreeMap<String, Value>> {
     );
     fields.insert("budget".to_string(), Value::from(plan.budget));
     fields.insert(
+        "reduce_budget".to_string(),
+        plan.reduce_budget.map(Value::from).unwrap_or(Value::Null),
+    );
+    fields.insert(
         "full_app_tokens".to_string(),
         Value::from(plan.full_app_tokens),
     );
@@ -1022,6 +1026,7 @@ mod tests {
                 prompt_template_sha256: "tpl".to_string(),
             },
             budget: 1000,
+            reduce_budget: None,
             estimated_tokens: 900,
             full_app_tokens: 2000,
             direction: "forward".to_string(),

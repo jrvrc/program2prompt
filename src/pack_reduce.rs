@@ -27,6 +27,7 @@ pub struct LeafSummary {
 pub struct PackOptions {
     pub allow_missing_citations: bool,
     pub strict_budget: bool,
+    pub reduce_budget: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,20 +297,24 @@ pub fn pack_reduce_prompt(
     let tokenizer = tokenizer_from_plan(&plan)?;
     use crate::tokenizer::Tokenizer;
     let token_count = tokenizer.count_tokens(&packed);
-    let exceeds_budget = token_count > plan.budget;
+    let effective_budget = options
+        .reduce_budget
+        .or(plan.reduce_budget)
+        .unwrap_or(plan.budget);
+    let exceeds_budget = token_count > effective_budget;
     if exceeds_budget && options.strict_budget {
         bail!(
-            "packed reduce prompt uses {token_count} tokens with {} ({}), exceeding plan budget {}",
+            "packed reduce prompt uses {token_count} tokens with {} ({}), exceeding reduce budget {}",
             tokenizer.name(),
             tokenizer.version(),
-            plan.budget
+            effective_budget
         );
     }
 
     Ok(PackedReduce {
         prompt: packed,
         token_count,
-        budget: plan.budget,
+        budget: effective_budget,
         tokenizer_name: tokenizer.name().to_string(),
         tokenizer_version: tokenizer.version().to_string(),
         leaf_count: leaf_step_ids.len(),
@@ -436,6 +441,7 @@ mod tests {
                 prompt_template_sha256: "tpl".to_string(),
             },
             budget: 100,
+            reduce_budget: None,
             estimated_tokens: 10,
             full_app_tokens: 100,
             direction: "forward".to_string(),

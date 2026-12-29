@@ -22,7 +22,7 @@ inference step is non-deterministic.
 
 - **Current release:** `v0.4.0`.
 - **Prompt template:** version `6`, SHA-256
-  `76f09e82618f17c4b97a5431368e8cc97f1c3c5d4c9bfc670562ae28b1474314`.
+  `0c54bf67a84c22eeb1d5cff97456b0612c17cba00b0ceb2a1d565f43d0b0be9c`.
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
   and rejects other versions. No static-library signature DB is applied yet
   (`sig_db_sha256` is empty).
@@ -414,12 +414,17 @@ app-function SCC condensation DAG in deterministic reverse topological order
 program2prompt build /usr/bin/grep \
   --mode map-reduce \
   --budget 8000 \
+  --reduce-budget 16000 \
   --out ./mr_out
 ```
 
-On `/usr/bin/grep` at budget 8000 this yields 22 prompts: leaf prompts
-`prompt-001.md` through `prompt-021.md`, followed by the final synthesis prompt
-`prompt-reduce.md`. Each leaf is within budget and includes full bodies or
+`--budget` is the leaf budget; `--reduce-budget` sets a separate reduce-step
+budget and defaults to `--budget` when omitted (backwards-compatible). Both are
+recorded in `plan.json` (`budget` and `reduce_budget`) and shown in the
+`prompt-reduce.md` header (`token_budget` / `leaf_budget` and `reduce_budget`).
+On `/usr/bin/grep` at budget 8000 (reduce budget defaulting to 8000) this yields
+22 prompts: leaf prompts `prompt-001.md` through `prompt-021.md`, followed by
+the final synthesis prompt `prompt-reduce.md`. Each leaf is within budget and includes full bodies or
 deterministic digests as needed. `plan.json` lists every step with explicit
 `depends_on` edges and places the reduce step last.
 
@@ -464,10 +469,11 @@ text against the SQLite `nodes` table, escapes/fences every injected summary as
 `<leaf_summary step_id="...">` slot in canonical order. Missing citations fail
 by default; `--allow-missing-citations` records them in a
 `## pack-reduce citation warnings` section instead. The packed prompt is
-re-counted with the exact tokenizer recorded in `plan.json`: exceeding
-`token_budget` warns by default and fails with `--strict-budget`. If even a
-digest cannot fit during planning, map-reduce fails with an error naming the
-minimum budget.
+re-counted with the exact tokenizer recorded in `plan.json`: exceeding the
+effective reduce budget (`--reduce-budget` override, else `plan.json`'s
+`reduce_budget`, else `budget`) warns by default and fails with
+`--strict-budget`. If even a digest cannot fit during planning, map-reduce
+fails with an error naming the minimum budget.
 
 ### Workflow 4: Automated Hallucination Verification (`check-citations`)
 
@@ -602,10 +608,10 @@ and edge-stub additions/removals, and `estimated_tokens_delta`.
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
 program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
-program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget]
+program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget] [--reduce-budget <tokens>]
 program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text] [--exit-code]
 ```
 
@@ -635,7 +641,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--format <format>` | `diff` | `json` (default), `text` | Deterministic canonical JSON or human-readable text output. |
 | `--exit-code` | `diff` | Off by default | Exit `1` when differences are present and `0` when identical; without it `diff` exits `0` after reporting. |
 | `--allow-missing-citations` | `pack-reduce` | Off by default | Record unknown citations in the packed prompt warnings section instead of failing. |
-| `--strict-budget` | `pack-reduce` | Off by default | Fail before writing if the repacked prompt exceeds `plan.json`'s `budget`; default warns and still writes. |
+| `--reduce-budget <tokens>` | `build`, `pack-reduce` | default `--budget` / plan `reduce_budget` | On `build --mode map-reduce`, plans/records the reduce step's budget (`reduce_budget` in `plan.json`). On `pack-reduce`, overrides the effective reduce budget used for budgeting and `--strict-budget`. |
+| `--strict-budget` | `pack-reduce` | Off by default | Fail before writing if the repacked prompt exceeds the effective reduce budget (`--reduce-budget`, else plan `reduce_budget`/`budget`); default warns and still writes. |
 | `--tokenizer <name>` | `extract`, `build`, `inspect` | `heuristic` (default), `cl100k`, `o200k` | `heuristic` records name `p2p-heuristic` version `1`; `cl100k`/`o200k` use embedded `tiktoken-rs` 0.12.1 BPE tables with no runtime downloads. |
 | `--jobs <n>` | `extract`, `build` | `min(available_parallelism, 4)` | Bounded worker count for `zword callees`; must be at least 1. Output is identical for any value. |
 | `--store <dir>` | `extract`, `build` | `.zword` | Caller-supplied `zword` store directory; ignored when `--fixture` is used. |
@@ -669,8 +676,10 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 - **`map-reduce`**: Deterministic decomposition of the app-function SCC
   condensation DAG in reverse topological order (callees first, canonical ID
   tie-break) into leaf prompts, followed by a final reduce prompt listed last
-  in `plan.json`. Leaf batches respect `--budget`, use digest fallback when
-  needed, and fail naming the minimum budget if even a digest cannot fit.
+  in `plan.json`. Leaf batches respect `--budget`, the reduce step respects
+  `--reduce-budget` (default `--budget`) recorded as `reduce_budget`, prompts
+  use digest fallback when needed, and planning fails naming the minimum budget
+  if even a digest cannot fit.
 
 ### Output Artifacts & Schemas
 
@@ -683,7 +692,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
 - **`plan.json`** — `schema_version`, `mode`, `binary`, `tool`, `budget`,
-  `estimated_tokens`, `full_app_tokens`, `direction`, `focus_categories`,
+  optional `reduce_budget` (map-reduce), `estimated_tokens`, `full_app_tokens`, `direction`, `focus_categories`,
   `sinks`, `pruning`, `requested_seeds`, `resolved_seeds`, and ordered `steps`.
   `pruning` records app-function representation counts (`full`, `digest`,
   `stub`, `omitted`, `total_app_functions`), edge counts (`edges_included`,
@@ -704,7 +713,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 - **`prompt-001.md` / `prompt-NNN.md` / `prompt-reduce.md`** — canonical
   Markdown rendered from the plan and pinned prompt template. Headers record
   binary hash/name, `zword` version, signature-db hash, tokenizer name/version,
-  prompt-template version/SHA-256, mode, token budget, estimated tokens, a
+  prompt-template version/SHA-256, mode, token budget (and `leaf_budget` /
+  `reduce_budget` in `prompt-reduce.md`), estimated tokens, a
   concise `- pruning:` accounting line, optional `## Sink paths` records before
   function bodies, and step ID/title.
 - **`pack-reduce` output** — the rendered reduce prompt with every
@@ -778,7 +788,9 @@ cargo build --offline
   focus-category prioritization, per-sink shortest-path budget reservation,
   condensation-DAG alternate path counting with saturation, unreachable sink
   reporting, exact pruning-accounting reconciliation,
-  map-reduce DAG acyclicity/budget checks, graph/plan `diff` output,
+  map-reduce DAG acyclicity/budget checks, separate reduce budgets and
+  `pack-reduce` `--reduce-budget`/`--strict-budget`, graph/plan `diff` output,
+  changed-digest deltas,
   `pack-reduce` schema/citation/fencing/budget validation and determinism,
   tokenizer metadata consistency, and citation-check reports.
 - `cargo build --offline` verifies the pinned dependency set builds without
