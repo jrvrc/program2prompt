@@ -676,7 +676,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
 | `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
-| `--style <style>` | `build` | `code` (default), `spec`, `hybrid` | `code` preserves the existing code/digest prompt; `spec` emits one ultra-compact deterministic interface/constants/capabilities/hints specification prompt with exact observed output-newline semantics for known calls (cannot be combined with `--mode map-reduce`); `hybrid` prepends the lifted spec header to the budgeted code/digest prompt (header tokens are reserved from `--budget`). Recorded in `plan.json` and prompt headers. |
+| `--style <style>` | `build` | `code` (default), `spec`, `hybrid` | Matches `build --help`: "Prompt style: code (default), compact spec, or hybrid spec header + code". `code` preserves the highest-fidelity code/digest prompt; `spec` emits one compact deterministic interface/behavioral prompt with no function bodies (cannot be combined with `--mode map-reduce`); `hybrid` prepends the compact spec summary to the budgeted code/digest prompt (header tokens are reserved from `--budget`). Recorded in `plan.json` and prompt headers. |
 | `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs (`fn:0x...`), `crt` entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
 | `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
 | `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values: `filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`, `runtime`, `other`. |
@@ -728,28 +728,54 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 
 ### Prompt Styles
 
-- **`code`** (default): The v0.5.0-style canonical prompt with budgeted
-  function bodies/digests, edges, key strings, imports, and optional constant
-  matches.
-- **`spec`**: One deterministic, zero-LLM lifted reconstruction specification
-  derived from the graph + bodies: `getopt`/`getopt_long` optstrings and
-  option names, usage/help text, `getenv` keys, short call-context literals
-  (`"-"`, `"rb"`, format fragments), recognized standard constant indicators
-  from raw-byte scanning (neutral labels; CRC-32/CRC-32C matches do not prove
-  bit-order/reflection (refin/refout), init, or xorout), error/format strings
-  with conservative exit-code links, exact
-  output-newline semantics when a literal is visibly passed to a known output
-  call (`fputs`/`fwrite`/`printf("%s", ...)`/`fprintf(..., "%s", ...)` emit
+Flag values match `program2prompt build --help`: `--style code|spec|hybrid`
+(`code` is the default).
+
+- **`code`** (default): Highest fidelity for exact reconstruction and deep
+  analysis. The v0.5.0-style canonical prompt with budgeted function
+  bodies/digests, edges, key strings, imports, and optional constant matches.
+- **`spec`**: Compact deterministic interface/behavioral prompt (~5× smaller,
+  zero LLM calls; not with `--mode map-reduce`), derived from the graph +
+  bodies. It lifts CLI options/usage (`getopt`/`getopt_long` optstrings and
+  option names), `getenv` keys, exact `puts`/`fputs`/`fwrite`/`printf` (and
+  `fprintf("%s", ...)`) trailing-newline semantics when a literal is visibly
+  passed to a known output call (`fputs`/`fwrite`/`printf`/`fprintf` emit
   literal bytes verbatim with no extra trailing newline added; `puts` appends
   one `\n`; unrecognized or indirect paths get no speculative annotation),
-  import capabilities with shortest entry paths, negative category facts only
-  when pruning accounting has zero omissions, and conservative observed
-  control-flow hints. Bodies are never copied into the spec; all untrusted
-  literals use the same inline escaping/fencing.
-- **`hybrid`**: Prepends the lifted spec header to each budgeted
-  code/digest prompt so interface clarity and code-level ordering precision
-  are both available. The header token cost is reserved during planning so
-  prompts stay within `--budget`.
+  error/format strings with conservative exit-code links, a capability summary
+  with per-sink paths (negative facts are stated only when pruning accounting
+  has zero omissions), neutral standard constant indicators with the
+  `bit-order/reflection, init, xorout` caveat (CRC-32/CRC-32C matches do not
+  prove bit-order/reflection (refin/refout), init, or xorout), quiet
+  `[fn:0x...]` provenance, and escaped/fenced untrusted literals. Bodies are
+  never copied into the spec.
+- **`hybrid`**: Prepends the compact `spec` summary ahead of the budgeted
+  code/digest prompt so interface, constants, and capabilities stay visible
+  alongside partial code. Header tokens are reserved during planning so
+  prompts stay within `--budget`. On small binaries where the full code
+  already fits in budget, `hybrid` adds token overhead with no gain over
+  `code`; on larger truncated `skeleton`/`slice` runs it keeps the
+  interface/constants/capabilities visible alongside partial code.
+
+### Round-Trip Benchmark (`v0.6.0`)
+
+Setup: single self-owned stripped x86-64 Linux ELF (`n=1`, `--budget 16000
+--tokenizer cl100k`), 3 independent zero-tool subagent trials per style
+(`tool_calls_count = 0` on all 9 trials), exact same model (`DeepSeek V4.1
+Flash 1214`, mode `high`) and reconstruction system instruction; fresh-store
+SHA-256 determinism verified for all 3 styles; outer ```` ```c ```` fence
+stripped only for compilation.
+
+| Style | Tokens (`cl100k`) | Trial 1 | Trial 2 | Trial 3 | Median |
+| :--- | ---: | :---: | :---: | :---: | :---: |
+| `code` | 12,149 | 23/23 | 23/23 | 23/23 | 23/23 |
+| `spec` | 2,362 *(5.14× smaller, −80.6%)* | 20/23 | 17/23 | 23/23 | 20/23 |
+| `hybrid` | 13,851 *(+1,702 vs `code`)* | 23/23 | 23/23 | 23/23 | 23/23 |
+
+- `code` and `hybrid` achieved 6/6 perfect behavioral reconstructions from a stripped binary (no source code, no tools).
+- `spec` cut tokens by 5.14× and reached `23/23` on Trial 3, while showing expected variance on details not pinned without bodies (Trial 1 failed the 3 help tests; Trial 2 failed 6 CRC-32 output tests).
+- Because the entire test binary fit inside 16k tokens, `hybrid` added +1,702 tokens over `code` with identical `23/23` scores; it is mainly aimed at larger truncated runs where `code` alone omits functions.
+- This is a small single-binary (`n=1`) benchmark, not a general accuracy guarantee.
 
 ### Output Artifacts & Schemas
 
