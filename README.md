@@ -731,7 +731,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   (`zword_version`, `sig_db_sha256`, `sig_db_provenance`, `tokenizer`,
   `tokenizer_version`, `prompt_template_version`, `prompt_template_sha256`),
   `nodes` (with optional `library_provenance: "inferred" | "libsig"` on
-  library-tagged functions), `edges`,
+  library-tagged functions, and `string_provenance: "zword" | "binary_bytes"`
+  plus `truncated: true` when applicable on string nodes), `edges`,
   `sccs`, `condensation_edges`, and `stats`. Canonical node IDs use
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
@@ -769,6 +770,12 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `<untrusted_text kind="leaf_summary" id="...">` fence containing the
   canonical summary JSON, plus an optional `## pack-reduce citation warnings`
   section when `--allow-missing-citations` is used.
+
+Long `zword 0.2.6` strings that hit its 256-byte truncation threshold are
+recovered directly from mapped read-only ELF64 bytes (`string_provenance:
+"binary_bytes"`, hard cap 8 KiB) and still carry `truncated: true` plus a
+`[truncated]` prompt marker if the cap or mapping fails. See
+[`docs/zword-cli.md`](docs/zword-cli.md).
 
 The prompt template is versioned (`6` in v0.5.0), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes

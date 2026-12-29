@@ -154,5 +154,6 @@ program2prompt check-citations --db ./out/program.db --input ./analysis.md
 - Signature classification is optional and strictly user-supplied (`--sig-db`); no signature sets are bundled. Without `--sig-db` (or in `--fixture` mode, where library flags are `inferred`) classification relies on thunk/CRT heuristics.
 - `[status: partial]` bodies and inferred `entry_callback` edges (e.g. `_start` → `main` on stripped binaries) must be flagged as partial/inferred, not treated as confirmed direct calls.
 - Indirect calls beyond PLT thunks and `__libc_start_main` callback recovery are not resolved; missing direct edges do not prove absence of a call.
+- `zword 0.2.6` truncates long strings at 256 bytes; `program2prompt` recovers candidates (>=250 bytes) from mapped read-only ELF64 bytes with an 8 KiB cap, records `string_provenance`/`truncated` in `graph.json`, and marks unresolved/capped strings `[truncated]` in prompts. Never treat a `[truncated]` literal as complete.
 - Pruning budgets can omit bodies/edges/sink xrefs; the prompt header and `plan.json` are authoritative for what was included.
 - The pipeline is offline through rendering. Leaf LLM execution and final synthesis are external, non-deterministic steps.

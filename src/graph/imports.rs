@@ -51,6 +51,11 @@ pub fn classify_import(name: &str) -> &'static str {
         if let Some(category) = classify_base(&candidate) {
             return category;
         }
+        // glibc exposes getdelim as __getdelim in link tables; keep the
+        // normalized capability classification identical to the base name.
+        if candidate == "__getdelim" {
+            return "io";
+        }
         if let Some(rest) = candidate
             .strip_prefix("__isoc99_")
             .or_else(|| candidate.strip_prefix("__isoc23_"))
@@ -704,6 +709,8 @@ mod tests {
         assert_eq!(classify_import("pthread_create@GLIBC_2.34"), "concurrency");
         assert_eq!(classify_import("_ITM_deregisterTMCloneTable"), "runtime");
         assert_eq!(classify_import("fread_unlocked"), "io");
+        assert_eq!(classify_import("__getdelim"), "io");
+        assert_eq!(classify_import("getdelim"), "io");
     }
 
     #[test]

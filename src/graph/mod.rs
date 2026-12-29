@@ -51,6 +51,14 @@ pub struct GraphNode {
     pub import_refs: u32,
     pub relevance: i64,
     pub token_count: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub string_provenance: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -279,6 +287,8 @@ pub fn analyze(
             import_refs: 0,
             relevance: 0,
             token_count,
+            string_provenance: row.string_provenance.clone(),
+            truncated: row.truncated,
         });
     }
 

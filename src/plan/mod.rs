@@ -3260,6 +3260,8 @@ mod tests {
             distance: None,
             status: "complete".to_string(),
             untrusted: true,
+            string_provenance: String::new(),
+            truncated: false,
         }
     }
 

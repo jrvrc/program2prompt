@@ -11,8 +11,8 @@ use crate::db;
 use crate::diff;
 use crate::extract::zword_cli::default_jobs;
 use crate::extract::{
-    finalize_sig_db_metadata, validate_and_hash_sig_db, Extractor, FixtureExtractor,
-    ValidatedSigDb, ZwordCliExtractor,
+    finalize_sig_db_metadata, recover_strings_from_binary, validate_and_hash_sig_db, Extractor,
+    FixtureExtractor, ValidatedSigDb, ZwordCliExtractor,
 };
 use crate::graph;
 use crate::pack_reduce;
@@ -272,6 +272,7 @@ fn run_extract(
     let extractor = extractor_for(options, sig_db.clone());
     let mut extraction = extractor.extract(binary)?;
     finalize_sig_db_metadata(&mut extraction, sig_db.as_ref(), options.fixture.is_some());
+    recover_strings_from_binary(&mut extraction, binary)?;
     if db_path.exists() {
         fs::remove_file(db_path)
             .with_context(|| format!("failed to replace existing DB {}", db_path.display()))?;
@@ -316,6 +317,7 @@ fn run_build(
     let extractor = extractor_for(options, sig_db.clone());
     let mut extraction = extractor.extract(binary)?;
     finalize_sig_db_metadata(&mut extraction, sig_db.as_ref(), options.fixture.is_some());
+    recover_strings_from_binary(&mut extraction, binary)?;
     let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
     db::write_extraction(&mut conn, &extraction)?;
 

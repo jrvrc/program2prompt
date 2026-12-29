@@ -2,6 +2,7 @@ pub mod citations;
 pub mod cli;
 pub mod db;
 pub mod diff;
+pub mod elf;
 pub mod extract;
 pub mod graph;
 pub mod pack_reduce;

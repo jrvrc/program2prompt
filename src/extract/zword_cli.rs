@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::{
     binary_identity, split_assumes, validate_and_hash_sig_db, validate_id, validate_kind,
     EdgeRecord, Extraction, Extractor, FunctionRecord, GlobalRecord, ImportRecord, StringRecord,
-    ValidatedSigDb, NORMALIZED_SCHEMA_VERSION,
+    ValidatedSigDb, NORMALIZED_SCHEMA_VERSION, ZWORD_STRING_TRUNCATION_THRESHOLD,
 };
 
 /// The only `zword` release whose CLI and JSON output this adapter has been
@@ -533,9 +533,15 @@ impl ZwordCliExtractor {
                 let address = parse_address(address_value).context("invalid string address")?;
                 let id = format!("str:0x{address:x}");
                 validate_id(&id, "str:")?;
+                let value = entry.string.text.unwrap_or_default();
+                let value_len = value.len() as u64;
                 let record = StringRecord {
                     id: id.clone(),
-                    value: entry.string.text.unwrap_or_default(),
+                    truncated: entry.string.text_truncated.unwrap_or(false)
+                        || entry.string.byte_length.is_some_and(|len| len > value_len)
+                        || value.len() >= ZWORD_STRING_TRUNCATION_THRESHOLD,
+                    value,
+                    string_provenance: "zword".to_string(),
                 };
                 match strings.get(&id) {
                     Some(existing) if existing.value != record.value => {
@@ -1164,6 +1170,10 @@ struct XrefString {
     address: Option<AddrValue>,
     #[serde(default)]
     text: Option<String>,
+    #[serde(default)]
+    text_truncated: Option<bool>,
+    #[serde(default)]
+    byte_length: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

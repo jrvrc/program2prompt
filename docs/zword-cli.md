@@ -120,6 +120,18 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   invoking zword. `--fixture` mode does not invoke libsig; fixture library
   flags/provenance are recorded as `inferred`.
 
+- **256-byte string truncation (verified v0.6.0 mitigation)**: `zword 0.2.6`
+  silently truncates long string literals at 256 bytes in both
+  `strings-xrefs` (`text_truncated` / `byte_length` report the truncation) and
+  decompiled bodies (`/* 0x..., truncated, N bytes */`). `program2prompt`
+  recovers candidates at or above 250 bytes by reading the NUL-terminated
+  bytes at `str:0x...` from the mapped read-only ELF64 segments of the input
+  binary (bounds-checked, 8 KiB hard cap). Recovered strings record
+  `string_provenance: "binary_bytes"` versus `"zword"`; strings that still hit
+  the hard cap or cannot be mapped stay marked `truncated: true` and render a
+  `[truncated]` marker. Recovered strings pass through the same untrusted-text
+  escaping/fencing as all other binary-derived strings.
+
 ## Format validation status (v0.5.0)
 
 `zword 0.2.6` CLI help advertises ELF, PE, and Mach-O inputs (for example

@@ -973,6 +973,8 @@ mod tests {
             import_refs: 0,
             relevance: 0,
             token_count: 0,
+            string_provenance: String::new(),
+            truncated: false,
         };
         Graph {
             schema_version: 1,

@@ -427,11 +427,11 @@ fn digest_string_lines(graph: &Graph, node: &GraphNode) -> Vec<String> {
             continue;
         };
         if target.kind == "string" {
-            lines.insert(format!(
-                "  - `{}` {}",
-                target.id,
-                quote_untrusted_inline(&target.name)
-            ));
+            let mut rendered = quote_untrusted_inline(&target.name);
+            if target.truncated {
+                rendered.push_str(" [truncated]");
+            }
+            lines.insert(format!("  - `{}` {}", target.id, rendered));
         }
     }
     lines.into_iter().collect()
@@ -540,9 +540,13 @@ fn build_step_context(
         let Some(node) = nodes_by_id.get(id.as_str()) else {
             bail!("plan references unknown string '{id}'");
         };
+        let mut value = render_untrusted_value("string", &node.id, &node.name);
+        if node.truncated {
+            value.push_str(" [truncated]");
+        }
         key_strings.push(StringRefCtx {
             id: node.id.clone(),
-            value: render_untrusted_value("string", &node.id, &node.name),
+            value,
         });
     }
 

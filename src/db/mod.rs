@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::extract::{EdgeRecord, Extraction};
 use crate::graph::Graph;
 
-pub const DB_SCHEMA_VERSION: &str = "2";
+pub const DB_SCHEMA_VERSION: &str = "3";
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS nodes (
     topo_order INTEGER,
     distance INTEGER,
     status TEXT NOT NULL DEFAULT 'complete',
-    untrusted INTEGER NOT NULL DEFAULT 1
+    untrusted INTEGER NOT NULL DEFAULT 1,
+    string_provenance TEXT NOT NULL DEFAULT '',
+    truncated INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS edges (
@@ -71,6 +73,8 @@ pub struct NodeRow {
     pub distance: Option<u32>,
     pub status: String,
     pub untrusted: bool,
+    pub string_provenance: String,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +131,8 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             distance: None,
             status: func.status.clone(),
             untrusted: true,
+            string_provenance: String::new(),
+            truncated: false,
         });
     }
     for import in &extraction.imports {
@@ -149,6 +155,8 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             distance: None,
             status: "complete".to_string(),
             untrusted: true,
+            string_provenance: String::new(),
+            truncated: false,
         });
     }
     for string in &extraction.strings {
@@ -171,6 +179,8 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             distance: None,
             status: "complete".to_string(),
             untrusted: true,
+            string_provenance: string.string_provenance.clone(),
+            truncated: string.truncated,
         });
     }
     for global in &extraction.globals {
@@ -193,6 +203,8 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             distance: None,
             status: "complete".to_string(),
             untrusted: true,
+            string_provenance: String::new(),
+            truncated: false,
         });
     }
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -201,8 +213,8 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
         let mut stmt = tx.prepare(
             "INSERT INTO nodes (id, kind, name, category, address, is_entry, is_export, \
              is_import, is_library, library_provenance, noise, relevance, token_count, scc_id, \
-             topo_order, distance, status, untrusted) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+             topo_order, distance, status, untrusted, string_provenance, truncated) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         )?;
         for node in &nodes {
             stmt.execute(params![
@@ -224,6 +236,8 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
                 node.distance.map(i64::from),
                 node.status,
                 bool_to_int(node.untrusted),
+                node.string_provenance,
+                bool_to_int(node.truncated),
             ])?;
         }
     }
@@ -303,7 +317,7 @@ pub fn load_nodes(conn: &Connection) -> Result<Vec<NodeRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, kind, name, category, address, is_entry, is_export, is_import, \
          is_library, library_provenance, noise, relevance, token_count, scc_id, topo_order, \
-         distance, status, untrusted FROM nodes ORDER BY id",
+         distance, status, untrusted, string_provenance, truncated FROM nodes ORDER BY id",
     )?;
     let rows = stmt.query_map([], |row| {
         let address: Option<i64> = row.get(4)?;
@@ -329,6 +343,8 @@ pub fn load_nodes(conn: &Connection) -> Result<Vec<NodeRow>> {
             distance: distance.map(|v| v.max(0) as u32),
             status: row.get(16)?,
             untrusted: row.get::<_, i64>(17)? != 0,
+            string_provenance: row.get(18)?,
+            truncated: row.get::<_, i64>(19)? != 0,
         })
     })?;
     let mut nodes = Vec::new();

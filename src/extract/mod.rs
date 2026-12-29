@@ -5,10 +5,15 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::elf::{ElfImage, MAX_RECOVERED_STRING_BYTES};
 use crate::util::sha256_hex;
 
 pub mod fixture;
 pub mod zword_cli;
+
+/// zword 0.2.6 silently truncates long string literals at 256 bytes. Any
+/// zword string at or above this threshold is treated as a recovery candidate.
+pub const ZWORD_STRING_TRUNCATION_THRESHOLD: usize = 250;
 
 pub use fixture::FixtureExtractor;
 pub use zword_cli::ZwordCliExtractor;
@@ -42,6 +47,10 @@ pub struct ImportRecord {
 pub struct StringRecord {
     pub id: String,
     pub value: String,
+    #[serde(default)]
+    pub string_provenance: String,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -145,6 +154,10 @@ struct FixtureImport {
 struct FixtureString {
     id: String,
     value: String,
+    #[serde(default)]
+    string_provenance: String,
+    #[serde(default)]
+    truncated: bool,
     #[serde(default)]
     xrefs: Vec<String>,
 }
@@ -288,6 +301,67 @@ pub fn finalize_sig_db_metadata(
             };
         }
     }
+}
+
+fn string_address(id: &str) -> Option<u64> {
+    id.strip_prefix("str:0x")
+        .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+}
+
+/// Recover long/truncated zword strings from the binary's mapped read-only
+/// ELF64 bytes. If the binary cannot be mapped or the address is outside a
+/// read-only segment, known-truncated zword strings stay marked `truncated`.
+pub fn recover_strings_from_binary(extraction: &mut Extraction, binary: &Path) -> Result<()> {
+    let needs_recovery = extraction
+        .strings
+        .iter()
+        .any(|string| string.truncated || string.value.len() >= ZWORD_STRING_TRUNCATION_THRESHOLD);
+    if !needs_recovery {
+        for string in &mut extraction.strings {
+            if string.string_provenance.is_empty() {
+                string.string_provenance = if extraction.extractor == "zword-cli" {
+                    "zword".to_string()
+                } else {
+                    "fixture".to_string()
+                };
+            }
+        }
+        return Ok(());
+    }
+    let bytes = fs::read(binary)
+        .with_context(|| format!("failed to read binary input {}", binary.display()))?;
+    let elf = ElfImage::parse(bytes).ok();
+    let is_zword = extraction.extractor == "zword-cli";
+    for string in &mut extraction.strings {
+        if string.string_provenance.is_empty() {
+            string.string_provenance = if is_zword {
+                "zword".to_string()
+            } else {
+                "fixture".to_string()
+            };
+        }
+        let candidate = string.truncated || string.value.len() >= ZWORD_STRING_TRUNCATION_THRESHOLD;
+        if !candidate {
+            continue;
+        }
+        let recovered = elf.as_ref().and_then(|image| {
+            string_address(&string.id)
+                .and_then(|addr| image.read_c_string(addr, MAX_RECOVERED_STRING_BYTES))
+        });
+        match recovered {
+            Some((value, truncated)) => {
+                string.value = value;
+                string.string_provenance = "binary_bytes".to_string();
+                string.truncated = truncated;
+            }
+            None => {
+                if is_zword {
+                    string.truncated = true;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn extract_libc_start_main_first_arg(body: &str) -> Option<String> {
@@ -478,6 +552,12 @@ fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result
         strings.push(StringRecord {
             id: string.id,
             value: string.value,
+            string_provenance: if string.string_provenance.is_empty() {
+                "fixture".to_string()
+            } else {
+                string.string_provenance
+            },
+            truncated: string.truncated,
         });
     }
 
