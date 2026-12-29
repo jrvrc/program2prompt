@@ -10,7 +10,10 @@ use crate::citations;
 use crate::db;
 use crate::diff;
 use crate::extract::zword_cli::default_jobs;
-use crate::extract::{Extractor, FixtureExtractor, ZwordCliExtractor};
+use crate::extract::{
+    finalize_sig_db_metadata, validate_and_hash_sig_db, Extractor, FixtureExtractor,
+    ValidatedSigDb, ZwordCliExtractor,
+};
 use crate::graph;
 use crate::pack_reduce;
 use crate::plan;
@@ -115,6 +118,9 @@ enum Commands {
         /// Directory for the pinned zword store (ignored with --fixture).
         #[arg(long, default_value = ".zword")]
         store: PathBuf,
+        /// Optional user-supplied zword library-signature set file.
+        #[arg(long = "sig-db")]
+        sig_db: Option<PathBuf>,
         /// zword executable verified against the pinned version (0.2.6).
         #[arg(long, default_value = "zword")]
         zword: PathBuf,
@@ -154,6 +160,9 @@ enum Commands {
         /// Directory for the pinned zword store (ignored with --fixture).
         #[arg(long, default_value = ".zword")]
         store: PathBuf,
+        /// Optional user-supplied zword library-signature set file.
+        #[arg(long = "sig-db")]
+        sig_db: Option<PathBuf>,
         /// zword executable verified against the pinned version (0.2.6).
         #[arg(long, default_value = "zword")]
         zword: PathBuf,
@@ -222,14 +231,20 @@ struct ExtractionOptions<'a> {
     zword: &'a Path,
     store: &'a Path,
     jobs: usize,
+    sig_db: Option<&'a Path>,
 }
 
-fn extractor_for(options: ExtractionOptions<'_>) -> Box<dyn Extractor> {
+fn extractor_for(
+    options: ExtractionOptions<'_>,
+    sig_db: Option<ValidatedSigDb>,
+) -> Box<dyn Extractor> {
     match options.fixture {
         Some(path) => Box::new(FixtureExtractor::new(path)),
-        None => {
-            Box::new(ZwordCliExtractor::new(options.zword, options.store).with_jobs(options.jobs))
-        }
+        None => Box::new(
+            ZwordCliExtractor::new(options.zword, options.store)
+                .with_jobs(options.jobs)
+                .with_sig_db(sig_db),
+        ),
     }
 }
 
@@ -253,8 +268,10 @@ fn run_extract(
     if options.jobs == 0 {
         bail!("--jobs must be at least 1");
     }
-    let extractor = extractor_for(options);
-    let extraction = extractor.extract(binary)?;
+    let sig_db = options.sig_db.map(validate_and_hash_sig_db).transpose()?;
+    let extractor = extractor_for(options, sig_db.clone());
+    let mut extraction = extractor.extract(binary)?;
+    finalize_sig_db_metadata(&mut extraction, sig_db.as_ref(), options.fixture.is_some());
     if db_path.exists() {
         fs::remove_file(db_path)
             .with_context(|| format!("failed to replace existing DB {}", db_path.display()))?;
@@ -295,8 +312,10 @@ fn run_build(
     if options.jobs == 0 {
         bail!("--jobs must be at least 1");
     }
-    let extractor = extractor_for(options);
-    let extraction = extractor.extract(binary)?;
+    let sig_db = options.sig_db.map(validate_and_hash_sig_db).transpose()?;
+    let extractor = extractor_for(options, sig_db.clone());
+    let mut extraction = extractor.extract(binary)?;
+    finalize_sig_db_metadata(&mut extraction, sig_db.as_ref(), options.fixture.is_some());
     let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
     db::write_extraction(&mut conn, &extraction)?;
 
@@ -444,6 +463,7 @@ pub fn run() -> Result<()> {
             db,
             fixture,
             store,
+            sig_db,
             zword,
             jobs,
             tokenizer,
@@ -456,6 +476,7 @@ pub fn run() -> Result<()> {
                 zword: &zword,
                 store: &store,
                 jobs,
+                sig_db: sig_db.as_deref(),
             },
         ),
         Commands::Build {
@@ -470,6 +491,7 @@ pub fn run() -> Result<()> {
             out,
             fixture,
             store,
+            sig_db,
             zword,
             jobs,
             tokenizer,
@@ -484,6 +506,7 @@ pub fn run() -> Result<()> {
                 zword: &zword,
                 store: &store,
                 jobs,
+                sig_db: sig_db.as_deref(),
             },
             &plan::PlanOptions {
                 mode: mode.into(),

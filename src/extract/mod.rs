@@ -23,6 +23,8 @@ pub struct FunctionRecord {
     pub entry: bool,
     pub export: bool,
     pub library: bool,
+    #[serde(default)]
+    pub library_provenance: String,
     pub status: String,
     pub body: String,
     pub assumes: Vec<String>,
@@ -66,6 +68,8 @@ pub struct Extraction {
     pub binary_name: String,
     pub zword_version: String,
     pub sig_db_sha256: String,
+    #[serde(default)]
+    pub sig_db_provenance: String,
     pub functions: Vec<FunctionRecord>,
     pub imports: Vec<ImportRecord>,
     pub strings: Vec<StringRecord>,
@@ -85,6 +89,8 @@ struct FixtureFile {
     zword_version: String,
     #[serde(default)]
     sig_db_sha256: String,
+    #[serde(default)]
+    sig_db_provenance: String,
     #[serde(default)]
     functions: Vec<FixtureFunction>,
     #[serde(default)]
@@ -117,6 +123,8 @@ struct FixtureFunction {
     export: bool,
     #[serde(default)]
     library: bool,
+    #[serde(default)]
+    library_provenance: String,
     #[serde(default = "default_status")]
     status: String,
     #[serde(default)]
@@ -208,6 +216,78 @@ pub fn split_assumes(body: &str) -> (String, Vec<String>) {
         }
     }
     (kept, assumes)
+}
+
+pub const MAX_SIG_DB_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct ValidatedSigDb {
+    pub path: std::path::PathBuf,
+    pub sha256: String,
+}
+
+/// Validate a user-supplied signature set path (regular file, not a symlink,
+/// bounded size) and return its SHA-256. We pass the file to pinned `zword
+/// libsig-apply --set-file`; `program2prompt` does not parse the format itself.
+pub fn validate_and_hash_sig_db(path: &Path) -> Result<ValidatedSigDb> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect --sig-db path {}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        bail!("--sig-db path {} must not be a symlink", path.display());
+    }
+    if !metadata.file_type().is_file() {
+        bail!("--sig-db path {} must be a regular file", path.display());
+    }
+    if metadata.len() > MAX_SIG_DB_BYTES {
+        bail!(
+            "--sig-db file {} is too large ({} bytes; maximum is {} bytes)",
+            path.display(),
+            metadata.len(),
+            MAX_SIG_DB_BYTES
+        );
+    }
+    let bytes = fs::read(path)
+        .with_context(|| format!("failed to read --sig-db file {}", path.display()))?;
+    Ok(ValidatedSigDb {
+        path: path.to_path_buf(),
+        sha256: sha256_hex(&bytes),
+    })
+}
+
+/// Apply provenance metadata and ensure fixture-supplied library flags are
+/// classified as `inferred` (never confused with verified symbol-table names)
+/// unless the fixture explicitly supplied provenance.
+pub fn finalize_sig_db_metadata(
+    extraction: &mut Extraction,
+    supplied: Option<&ValidatedSigDb>,
+    is_fixture: bool,
+) {
+    if let Some(sig_db) = supplied {
+        if is_fixture || extraction.sig_db_sha256.is_empty() {
+            extraction.sig_db_sha256 = sig_db.sha256.clone();
+        }
+        if is_fixture {
+            extraction.sig_db_provenance = "inferred".to_string();
+        } else if extraction.sig_db_provenance.is_empty() {
+            extraction.sig_db_provenance = "libsig".to_string();
+        }
+    }
+    if extraction.sig_db_provenance.is_empty() {
+        extraction.sig_db_provenance = if extraction.sig_db_sha256.is_empty() {
+            "none".to_string()
+        } else {
+            "inferred".to_string()
+        };
+    }
+    for function in &mut extraction.functions {
+        if function.library && function.library_provenance.is_empty() {
+            function.library_provenance = if extraction.sig_db_sha256.is_empty() {
+                "inferred".to_string()
+            } else {
+                extraction.sig_db_provenance.clone()
+            };
+        }
+    }
 }
 
 fn extract_libc_start_main_first_arg(body: &str) -> Option<String> {
@@ -361,6 +441,7 @@ fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result
             entry: func.entry,
             export: func.export,
             library: func.library,
+            library_provenance: func.library_provenance,
             status,
             body: body_without_assumes,
             assumes,
@@ -451,6 +532,7 @@ fn parse_fixture_json(json: &str, binary: &Path, extractor_kind: &str) -> Result
         binary_name,
         zword_version: fixture.zword_version,
         sig_db_sha256: fixture.sig_db_sha256,
+        sig_db_provenance: fixture.sig_db_provenance,
         functions,
         imports,
         strings,
@@ -494,6 +576,7 @@ mod tests {
                 entry: true,
                 export: false,
                 library: false,
+                library_provenance: String::new(),
                 status: "partial".to_string(),
                 body,
                 assumes: Vec::new(),
@@ -505,6 +588,7 @@ mod tests {
                 entry: false,
                 export: false,
                 library: false,
+                library_provenance: String::new(),
                 status: "partial".to_string(),
                 body: String::new(),
                 assumes: Vec::new(),
@@ -527,6 +611,7 @@ mod tests {
             entry: true,
             export: false,
             library: false,
+            library_provenance: String::new(),
             status: "complete".to_string(),
             body: "void _start() {\n    __libc_start_main(main /* 0x1100 */, 0, 0);\n}\n"
                 .to_string(),
@@ -539,6 +624,7 @@ mod tests {
             entry: false,
             export: true,
             library: false,
+            library_provenance: String::new(),
             status: "complete".to_string(),
             body: String::new(),
             assumes: Vec::new(),
@@ -553,5 +639,82 @@ mod tests {
             ..entry
         };
         assert!(infer_entry_callback_edges(vec![&unknown, &main].into_iter()).is_empty());
+    }
+
+    #[test]
+    fn sig_db_path_validation_rejects_invalid_inputs_and_hashes_regular_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let valid = temp.path().join("synthetic.libsig");
+        fs::write(&valid, "synthetic self-owned signature set\n").unwrap();
+        let validated = validate_and_hash_sig_db(&valid).unwrap();
+        assert_eq!(
+            validated.sha256,
+            sha256_hex(b"synthetic self-owned signature set\n")
+        );
+        assert_eq!(validated.path, valid);
+
+        let missing = temp.path().join("missing.libsig");
+        assert!(validate_and_hash_sig_db(&missing).is_err());
+        let dir_err = validate_and_hash_sig_db(temp.path()).unwrap_err();
+        assert!(dir_err.to_string().contains("must be a regular file"));
+
+        #[cfg(unix)]
+        {
+            let symlink = temp.path().join("link.libsig");
+            std::os::unix::fs::symlink(&valid, &symlink).unwrap();
+            let err = validate_and_hash_sig_db(&symlink).unwrap_err();
+            assert!(err.to_string().contains("must not be a symlink"));
+        }
+
+        let oversize = temp.path().join("oversize.libsig");
+        let file = fs::File::create(&oversize).unwrap();
+        file.set_len(MAX_SIG_DB_BYTES + 1).unwrap();
+        let err = validate_and_hash_sig_db(&oversize).unwrap_err();
+        assert!(err.to_string().contains("too large"));
+    }
+
+    #[test]
+    fn sig_db_fixture_provenance_is_inferred_and_never_verified() {
+        let temp = tempfile::tempdir().unwrap();
+        let sig_path = temp.path().join("fixture.libsig");
+        fs::write(&sig_path, "self-owned fixture").unwrap();
+        let sig_db = validate_and_hash_sig_db(&sig_path).unwrap();
+        let mut extraction = Extraction {
+            schema_version: NORMALIZED_SCHEMA_VERSION,
+            extractor: "fixture".to_string(),
+            binary_sha256: "abc".to_string(),
+            binary_name: "sample".to_string(),
+            zword_version: "0.2.6".to_string(),
+            sig_db_sha256: String::new(),
+            sig_db_provenance: String::new(),
+            functions: vec![FunctionRecord {
+                id: "fn:0x1000".to_string(),
+                name: "library_fn".to_string(),
+                address: Some(0x1000),
+                entry: false,
+                export: false,
+                library: true,
+                library_provenance: String::new(),
+                status: "complete".to_string(),
+                body: String::new(),
+                assumes: Vec::new(),
+            }],
+            imports: Vec::new(),
+            strings: Vec::new(),
+            globals: Vec::new(),
+            edges: Vec::new(),
+        };
+        finalize_sig_db_metadata(&mut extraction, Some(&sig_db), true);
+        assert_eq!(extraction.sig_db_sha256, sig_db.sha256);
+        assert_eq!(extraction.sig_db_provenance, "inferred");
+        assert_eq!(extraction.functions[0].library_provenance, "inferred");
+
+        let mut without_sig_db = extraction.clone();
+        without_sig_db.sig_db_sha256 = "deadbeef".to_string();
+        without_sig_db.sig_db_provenance = String::new();
+        without_sig_db.functions[0].library_provenance = String::new();
+        finalize_sig_db_metadata(&mut without_sig_db, None, true);
+        assert_eq!(without_sig_db.sig_db_provenance, "inferred");
+        assert_eq!(without_sig_db.functions[0].library_provenance, "inferred");
     }
 }

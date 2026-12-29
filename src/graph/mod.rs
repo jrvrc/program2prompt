@@ -19,6 +19,8 @@ pub struct BinaryInfo {
 pub struct ToolInfo {
     pub zword_version: String,
     pub sig_db_sha256: String,
+    #[serde(default)]
+    pub sig_db_provenance: String,
     pub tokenizer: String,
     pub tokenizer_version: String,
     pub prompt_template_version: String,
@@ -35,6 +37,8 @@ pub struct GraphNode {
     pub is_entry: bool,
     pub is_export: bool,
     pub is_import: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub library_provenance: String,
     pub noise: String,
     pub status: String,
     pub untrusted: bool,
@@ -262,6 +266,7 @@ pub fn analyze(
             is_entry: row.is_entry,
             is_export: row.is_export,
             is_import: row.is_import,
+            library_provenance: row.library_provenance.clone(),
             noise,
             status: row.status.clone(),
             untrusted: row.untrusted,
@@ -422,9 +427,22 @@ pub fn analyze(
         sha256: required_meta(meta, "binary_sha256")?,
         name: required_meta(meta, "binary_name")?,
     };
+    let sig_db_sha256 = meta.get("sig_db_sha256").cloned().unwrap_or_default();
+    let sig_db_provenance = meta
+        .get("sig_db_provenance")
+        .cloned()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            if sig_db_sha256.is_empty() {
+                "none".to_string()
+            } else {
+                "inferred".to_string()
+            }
+        });
     let tool = ToolInfo {
         zword_version: required_meta(meta, "zword_version")?,
-        sig_db_sha256: meta.get("sig_db_sha256").cloned().unwrap_or_default(),
+        sig_db_sha256,
+        sig_db_provenance,
         tokenizer: tokenizer.name().to_string(),
         tokenizer_version: tokenizer.version().to_string(),
         prompt_template_version: crate::render::PROMPT_TEMPLATE_VERSION.to_string(),

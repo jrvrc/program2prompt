@@ -94,11 +94,31 @@ zword callees <binary_id> <0xfunction_address> --store <store> --detail full --o
   graph). The adapter therefore keeps per-function `callees` queries and runs
   them with bounded concurrency controlled by `--jobs`, collecting results by
   sorted source address.
-- **Library signatures**: `libsig-build --list --store <store>` returned no
-  signature sets in the verified environment, and `libsig-matches` returned
-  `status: "not_applied"`. No signature database was applied, so all extracted
-  functions have `library: false` and `sig_db_sha256` is empty. `libsig-*`
-  commands are not invoked by the adapter.
+- **Library signatures (`libsig-*`, verified v0.5.0)**: `zword 0.2.6` has no
+  global `--sig-db` flag; the verified interface is:
+  - `zword libsig-build <static-lib-or-object>... --output <set-file> [--name <name>] [--set-version <version>] --store <store>` (or `--list` / `--system`).
+  - `zword libsig-apply <binary_id|path> --store <store> --set-file <set-file> [--no-build-system] [--detail full]`.
+  - `zword libsig-matches <binary_id|path> --store <store> --all --detail full`.
+  A manually generated self-owned synthetic set file (from a tiny local C
+  static library, not committed) produced `libsig-apply` JSON with
+  `status: "partial"`, a `sets[]` array, and counts; `libsig-matches --all
+  --detail full` returned `status: "complete"`, `next_offset: null`, and
+  `rows[]` containing `address` (hex string), `name`, `status`
+  (`matched`/`ambiguous`/`rejected`), `shown`, `confidence`, `set`, `id`, and
+  `version`, with `table_name` present when a symbol table already names the
+  function. `libsig-apply` persists inferred names in the store; rows with
+  `status: "matched"` and `shown: true` are the names zword itself shows in
+  later answers. The adapter runs `libsig-apply --no-build-system --set-file
+  <user-file>` after `prepare` and before sweeps, then `libsig-matches`, tags
+  matching functions `library` with `library_provenance: "libsig"`, and
+  overrides their display name with the signature name (verified symbol-table
+  names where `shown` is false remain untouched). It records the file SHA-256
+  as `sig_db_sha256` and `sig_db_provenance: "libsig"`. The adapter does not
+  parse the signature file format itself; pinned zword rejects malformed set
+  files with a non-zero exit. Path validation in `program2prompt` rejects
+  missing paths, directories, symlinks, and files larger than 64 MiB before
+  invoking zword. `--fixture` mode does not invoke libsig; fixture library
+  flags/provenance are recorded as `inferred`.
 
 ## Format validation status (v0.5.0)
 
@@ -191,6 +211,7 @@ extraction stage:
   "schema_version": 1,
   "zword_version": "0.2.6",
   "sig_db_sha256": "",
+  "sig_db_provenance": "none",
   "functions": [
     {
       "id": "fn:0x401000",
@@ -199,6 +220,7 @@ extraction stage:
       "entry": true,
       "export": true,
       "library": false,
+      "library_provenance": "",
       "status": "complete",
       "body": "int main(void) { return 0; }",
       "assumes": []

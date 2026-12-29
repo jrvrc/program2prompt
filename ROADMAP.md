@@ -65,6 +65,13 @@ byte-identical artifacts across repeated runs.
   copyleft-derived sets whose redistribution is unclear); ship at most a
   synthetic/self-owned test fixture in the repository. Add parser validation
   and fuzz coverage for user-supplied signature files in this milestone.
+  *Verified upstream scoping note (zword 0.2.6):* upstream exposes no global
+  `--sig-db` flag; signature sets are built with `libsig-build --output` and
+  applied with `libsig-apply --set-file` / listed with `libsig-matches`.
+  `program2prompt --sig-db <set-file>` maps to that verified interface.
+  `program2prompt` does not parse the set file itself, so parser fuzzing
+  remains an upstream zword responsibility; local path-validation and
+  malformed-input regression tests cover the adapter surface.
 
 ## v0.6.0 — Deeper Program Analysis & Pluggable Backends (**planned**)
 

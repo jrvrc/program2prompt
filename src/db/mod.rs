@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::extract::{EdgeRecord, Extraction};
 use crate::graph::Graph;
 
-pub const DB_SCHEMA_VERSION: &str = "1";
+pub const DB_SCHEMA_VERSION: &str = "2";
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     is_export INTEGER NOT NULL DEFAULT 0,
     is_import INTEGER NOT NULL DEFAULT 0,
     is_library INTEGER NOT NULL DEFAULT 0,
+    library_provenance TEXT NOT NULL DEFAULT '',
     noise TEXT NOT NULL DEFAULT 'app',
     relevance INTEGER NOT NULL DEFAULT 0,
     token_count INTEGER NOT NULL DEFAULT 0,
@@ -61,6 +62,7 @@ pub struct NodeRow {
     pub is_export: bool,
     pub is_import: bool,
     pub is_library: bool,
+    pub library_provenance: String,
     pub noise: String,
     pub relevance: i64,
     pub token_count: usize,
@@ -116,6 +118,7 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             is_export: func.export,
             is_import: false,
             is_library: func.library,
+            library_provenance: func.library_provenance.clone(),
             noise: "app".to_string(),
             relevance: 0,
             token_count: 0,
@@ -137,6 +140,7 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             is_export: false,
             is_import: true,
             is_library: false,
+            library_provenance: String::new(),
             noise: "data".to_string(),
             relevance: 0,
             token_count: 0,
@@ -158,6 +162,7 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             is_export: false,
             is_import: false,
             is_library: false,
+            library_provenance: String::new(),
             noise: "data".to_string(),
             relevance: 0,
             token_count: 0,
@@ -179,6 +184,7 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
             is_export: false,
             is_import: false,
             is_library: false,
+            library_provenance: String::new(),
             noise: "data".to_string(),
             relevance: 0,
             token_count: 0,
@@ -194,9 +200,9 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
     {
         let mut stmt = tx.prepare(
             "INSERT INTO nodes (id, kind, name, category, address, is_entry, is_export, \
-             is_import, is_library, noise, relevance, token_count, scc_id, topo_order, \
-             distance, status, untrusted) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             is_import, is_library, library_provenance, noise, relevance, token_count, scc_id, \
+             topo_order, distance, status, untrusted) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         )?;
         for node in &nodes {
             stmt.execute(params![
@@ -209,6 +215,7 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
                 bool_to_int(node.is_export),
                 bool_to_int(node.is_import),
                 bool_to_int(node.is_library),
+                node.library_provenance,
                 node.noise,
                 node.relevance,
                 node.token_count as i64,
@@ -256,6 +263,7 @@ pub fn write_extraction(conn: &mut Connection, extraction: &Extraction) -> Resul
         ("binary_name", extraction.binary_name.clone()),
         ("zword_version", extraction.zword_version.clone()),
         ("sig_db_sha256", extraction.sig_db_sha256.clone()),
+        ("sig_db_provenance", extraction.sig_db_provenance.clone()),
     ]);
     {
         let mut stmt = tx.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2)")?;
@@ -294,14 +302,14 @@ pub fn load_node_ids(conn: &Connection) -> Result<BTreeSet<String>> {
 pub fn load_nodes(conn: &Connection) -> Result<Vec<NodeRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, kind, name, category, address, is_entry, is_export, is_import, \
-         is_library, noise, relevance, token_count, scc_id, topo_order, distance, status, \
-         untrusted FROM nodes ORDER BY id",
+         is_library, library_provenance, noise, relevance, token_count, scc_id, topo_order, \
+         distance, status, untrusted FROM nodes ORDER BY id",
     )?;
     let rows = stmt.query_map([], |row| {
         let address: Option<i64> = row.get(4)?;
-        let topo_order: Option<i64> = row.get(13)?;
-        let distance: Option<i64> = row.get(14)?;
-        let token_count: i64 = row.get(11)?;
+        let topo_order: Option<i64> = row.get(14)?;
+        let distance: Option<i64> = row.get(15)?;
+        let token_count: i64 = row.get(12)?;
         Ok(NodeRow {
             id: row.get(0)?,
             kind: row.get(1)?,
@@ -312,14 +320,15 @@ pub fn load_nodes(conn: &Connection) -> Result<Vec<NodeRow>> {
             is_export: row.get::<_, i64>(6)? != 0,
             is_import: row.get::<_, i64>(7)? != 0,
             is_library: row.get::<_, i64>(8)? != 0,
-            noise: row.get(9)?,
-            relevance: row.get(10)?,
+            library_provenance: row.get(9)?,
+            noise: row.get(10)?,
+            relevance: row.get(11)?,
             token_count: token_count.max(0) as usize,
-            scc_id: row.get(12)?,
+            scc_id: row.get(13)?,
             topo_order: topo_order.map(|v| v.max(0) as u32),
             distance: distance.map(|v| v.max(0) as u32),
-            status: row.get(15)?,
-            untrusted: row.get::<_, i64>(16)? != 0,
+            status: row.get(16)?,
+            untrusted: row.get::<_, i64>(17)? != 0,
         })
     })?;
     let mut nodes = Vec::new();

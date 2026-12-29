@@ -134,11 +134,21 @@ pub struct PruningAccounting {
     pub matching_sink_xrefs_omitted: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sink_records: Vec<SinkRecord>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub library_functions: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub library_inferred: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub library_libsig: usize,
+}
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
 }
 
 impl PruningAccounting {
     pub fn summary_line(&self) -> String {
-        format!(
+        let mut line = format!(
             "app_functions full={} digest={} stub={} omitted={} total={}; edges included={} stubbed={} omitted={} total={}; sink_xrefs included={} omitted={} total={}",
             self.full,
             self.digest,
@@ -152,7 +162,14 @@ impl PruningAccounting {
             self.matching_sink_xrefs_included,
             self.matching_sink_xrefs_omitted,
             self.matching_sink_xrefs_total,
-        )
+        );
+        if self.library_functions > 0 || self.library_inferred > 0 || self.library_libsig > 0 {
+            line.push_str(&format!(
+                "; library_functions={} (inferred={}, libsig={})",
+                self.library_functions, self.library_inferred, self.library_libsig
+            ));
+        }
+        line
     }
 }
 
@@ -1149,6 +1166,12 @@ fn node_prefix_for_estimate(node: &GraphNode, body: Option<&BodyRecord>) -> Stri
         node.token_count,
         node.topo_order,
     );
+    if !node.library_provenance.is_empty() {
+        out.push_str(&format!(
+            "- library_provenance: `{}`\n",
+            node.library_provenance
+        ));
+    }
     if let Some(body) = body {
         for assume in &body.assumes {
             out.push_str(&format!(
@@ -2757,6 +2780,18 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
     }
     let total_app_functions = app_ids.len();
     let omitted = total_app_functions.saturating_sub(representations.len());
+    let mut library_functions = 0usize;
+    let mut library_inferred = 0usize;
+    let mut library_libsig = 0usize;
+    for node in &graph.nodes {
+        if node.kind == "function" && node.noise == "library" {
+            library_functions += 1;
+            match node.library_provenance.as_str() {
+                "libsig" => library_libsig += 1,
+                _ => library_inferred += 1,
+            }
+        }
+    }
 
     let mut included_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut stubbed_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
@@ -2817,6 +2852,9 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
         matching_sink_xrefs_included,
         matching_sink_xrefs_omitted,
         sink_records,
+        library_functions,
+        library_inferred,
+        library_libsig,
     };
     if plan.steps.len() == 1 {
         plan.steps[0].sink_section_lines = if focus.active {
@@ -3127,22 +3165,36 @@ fn estimate_plan_step_internal(
     }
     for id in &step.entrypoint_ids {
         if let Some(node) = nodes_by_id.get(id.as_str()) {
-            cost += tokenizer.count_tokens(&format!(
+            let mut line = format!(
                 "- `{}` {} [status: {}]",
                 node.id,
                 quote_untrusted_inline(&node.name),
                 node.status
-            ));
+            );
+            if !node.library_provenance.is_empty() {
+                line.push_str(&format!(
+                    " [library_provenance: {}]",
+                    node.library_provenance
+                ));
+            }
+            cost += tokenizer.count_tokens(&line);
         }
     }
     for id in &step.export_ids {
         if let Some(node) = nodes_by_id.get(id.as_str()) {
-            cost += tokenizer.count_tokens(&format!(
+            let mut line = format!(
                 "- `{}` {} [status: {}]",
                 node.id,
                 quote_untrusted_inline(&node.name),
                 node.status
-            ));
+            );
+            if !node.library_provenance.is_empty() {
+                line.push_str(&format!(
+                    " [library_provenance: {}]",
+                    node.library_provenance
+                ));
+            }
+            cost += tokenizer.count_tokens(&line);
         }
     }
     for group in &step.import_groups {
@@ -3199,6 +3251,7 @@ mod tests {
             is_export: false,
             is_import: kind == "import",
             is_library: false,
+            library_provenance: String::new(),
             noise: "app".to_string(),
             relevance: 0,
             token_count: 0,

@@ -9,8 +9,9 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 use super::{
-    binary_identity, split_assumes, validate_id, validate_kind, EdgeRecord, Extraction, Extractor,
-    FunctionRecord, GlobalRecord, ImportRecord, StringRecord, NORMALIZED_SCHEMA_VERSION,
+    binary_identity, split_assumes, validate_and_hash_sig_db, validate_id, validate_kind,
+    EdgeRecord, Extraction, Extractor, FunctionRecord, GlobalRecord, ImportRecord, StringRecord,
+    ValidatedSigDb, NORMALIZED_SCHEMA_VERSION,
 };
 
 /// The only `zword` release whose CLI and JSON output this adapter has been
@@ -44,6 +45,7 @@ pub struct ZwordCliExtractor {
     program: PathBuf,
     store: PathBuf,
     jobs: usize,
+    sig_db: Option<ValidatedSigDb>,
 }
 
 impl Default for ZwordCliExtractor {
@@ -58,11 +60,17 @@ impl ZwordCliExtractor {
             program: program.into(),
             store: store.into(),
             jobs: default_jobs(),
+            sig_db: None,
         }
     }
 
     pub fn with_jobs(mut self, jobs: usize) -> Self {
         self.jobs = jobs.max(1);
+        self
+    }
+
+    pub fn with_sig_db(mut self, sig_db: Option<ValidatedSigDb>) -> Self {
+        self.sig_db = sig_db;
         self
     }
 
@@ -438,6 +446,50 @@ impl ZwordCliExtractor {
         Ok(results)
     }
 
+    fn apply_libsig(&self, binary_id: &str, sig_db: &ValidatedSigDb) -> Result<()> {
+        // Re-validate the supplied signature set even if callers constructed
+        // the extractor directly.
+        let validated = validate_and_hash_sig_db(&sig_db.path)?;
+        if validated.sha256 != sig_db.sha256 {
+            bail!("--sig-db file changed while extraction was running");
+        }
+        let mut cmd = self.command("libsig-apply");
+        cmd.arg(binary_id)
+            .arg("--store")
+            .arg(&self.store)
+            .arg("--set-file")
+            .arg(&sig_db.path)
+            .arg("--no-build-system")
+            .arg("--detail")
+            .arg("full");
+        let output: LibsigApplyOut = self.run_json(cmd, "libsig-apply")?;
+        ensure_status_ok(&output.status, output.message.as_deref(), "libsig-apply")?;
+        if output.sets.is_empty() {
+            bail!("zword libsig-apply loaded no signature sets from --sig-db");
+        }
+        Ok(())
+    }
+
+    fn fetch_libsig_matches(&self, binary_id: &str) -> Result<Vec<LibsigMatchRow>> {
+        let mut cmd = self.command("libsig-matches");
+        cmd.arg(binary_id)
+            .arg("--store")
+            .arg(&self.store)
+            .arg("--all")
+            .arg("--detail")
+            .arg("full");
+        let output: LibsigMatchesOut = self.run_json(cmd, "libsig-matches")?;
+        ensure_status_ok(
+            output.status.as_deref().unwrap_or("complete"),
+            output.message.as_deref(),
+            "libsig-matches",
+        )?;
+        if output.next_offset.is_some() {
+            bail!("zword libsig-matches --all returned a non-null next_offset");
+        }
+        Ok(output.rows)
+    }
+
     fn build_xref_index(&self, binary_id: &str, sweep_id: &str) -> Result<()> {
         let mut cmd = self.command("xref-build");
         cmd.arg(binary_id)
@@ -562,6 +614,28 @@ impl Extractor for ZwordCliExtractor {
         let binary_id = self.import_binary(binary)?;
         let entry_address = self.inspect_entry(binary)?;
         self.prepare(&binary_id)?;
+        let mut libsig_matches: BTreeMap<u64, String> = BTreeMap::new();
+        if let Some(sig_db) = &self.sig_db {
+            self.apply_libsig(&binary_id, sig_db)?;
+            for row in self.fetch_libsig_matches(&binary_id)? {
+                if row.status.as_deref() != Some("matched") || row.shown != Some(true) {
+                    continue;
+                }
+                let Some(name) = row.name.filter(|name| !name.is_empty()) else {
+                    continue;
+                };
+                let Some(address_value) = row.address else {
+                    continue;
+                };
+                let address =
+                    parse_address(address_value).context("invalid libsig-matches address")?;
+                if let Some(existing) = libsig_matches.insert(address, name.clone()) {
+                    if existing != name {
+                        bail!("zword libsig-matches returned conflicting names for 0x{address:x}");
+                    }
+                }
+            }
+        }
 
         let sweep_id = self.sweep_prepare(&binary_id)?;
         self.sweep_run(&binary_id, &sweep_id)?;
@@ -626,18 +700,27 @@ impl Extractor for ZwordCliExtractor {
             let (body_without_assumes, assumes) = split_assumes(&body);
             let id = format!("fn:0x{address:x}");
             validate_id(&id, "fn:")?;
-            let name = info
-                .name
-                .clone()
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| format!("sub_{address:x}"));
+            let (name, library, library_provenance) =
+                if let Some(signature_name) = libsig_matches.get(&address) {
+                    (signature_name.clone(), true, "libsig".to_string())
+                } else {
+                    (
+                        info.name
+                            .clone()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| format!("sub_{address:x}")),
+                        false,
+                        String::new(),
+                    )
+                };
             let record = FunctionRecord {
                 id: id.clone(),
                 name,
                 address: Some(address),
                 entry: entry_address == Some(address),
                 export: export_addresses.contains(&address),
-                library: false,
+                library,
+                library_provenance,
                 status: info.status.clone(),
                 body: body_without_assumes,
                 assumes,
@@ -769,7 +852,16 @@ impl Extractor for ZwordCliExtractor {
             binary_sha256,
             binary_name,
             zword_version,
-            sig_db_sha256: String::new(),
+            sig_db_sha256: self
+                .sig_db
+                .as_ref()
+                .map(|sig_db| sig_db.sha256.clone())
+                .unwrap_or_default(),
+            sig_db_provenance: if self.sig_db.is_some() {
+                "libsig".to_string()
+            } else {
+                "none".to_string()
+            },
             functions: functions.into_values().collect(),
             imports: imports.into_values().collect(),
             strings: strings.into_values().collect(),
@@ -1088,6 +1180,40 @@ struct XrefFunction {
     address: Option<AddrValue>,
 }
 
+#[derive(Debug, Deserialize)]
+struct LibsigApplyOut {
+    #[serde(default = "default_complete_status")]
+    status: String,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    sets: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LibsigMatchesOut {
+    #[serde(default)]
+    rows: Vec<LibsigMatchRow>,
+    #[serde(default)]
+    next_offset: Option<usize>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct LibsigMatchRow {
+    #[serde(default)]
+    address: Option<AddrValue>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    shown: Option<bool>,
+}
+
 fn decode_base64(input: &str) -> Result<Vec<u8>> {
     let bytes = input.trim().as_bytes();
     if bytes.len() % 4 != 0 {
@@ -1342,6 +1468,38 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].name, Some(format!("callee_0x{address:x}")));
         }
+    }
+
+    #[test]
+    fn libsig_outputs_parse_from_verified_shape() {
+        let apply: LibsigApplyOut = serde_json::from_str(
+            r#"{"status":"partial","sets":[{"id":"3cd596d7d7c6a5f2c7a3b2bb957c56c1a557b434b297480426366e9224332082","functions":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(apply.status, "partial");
+        assert_eq!(apply.sets.len(), 1);
+        let matches: LibsigMatchesOut = serde_json::from_str(
+            r#"{"status":"complete","next_offset":null,"rows":[{"address":"0x117a","confidence":"medium","name":"p2p_helper","status":"matched","shown":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(matches.rows.len(), 1);
+        let row = &matches.rows[0];
+        assert_eq!(row.status.as_deref(), Some("matched"));
+        assert_eq!(row.shown, Some(true));
+        assert_eq!(row.name.as_deref(), Some("p2p_helper"));
+        assert_eq!(
+            row.address.clone().map(parse_address).transpose().unwrap(),
+            Some(0x117a)
+        );
+        let not_applied: LibsigMatchesOut =
+            serde_json::from_str(r#"{"status":"not_applied","rows":[],"next_offset":null}"#)
+                .unwrap();
+        assert!(ensure_status_ok(
+            not_applied.status.as_deref().unwrap_or("complete"),
+            not_applied.message.as_deref(),
+            "libsig-matches"
+        )
+        .is_err());
     }
 
     #[test]

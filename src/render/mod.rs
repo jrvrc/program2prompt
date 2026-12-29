@@ -127,6 +127,7 @@ struct NodeRefCtx {
     id: String,
     name_inline: String,
     status: String,
+    library_provenance: String,
 }
 
 #[derive(Serialize)]
@@ -153,6 +154,7 @@ struct BodyCtx {
     token_count: usize,
     topo_order: u32,
     assumes: Vec<String>,
+    library_provenance: String,
     body: String,
 }
 
@@ -162,6 +164,7 @@ struct PromptCtx {
     binary_name_inline: String,
     zword_version: String,
     sig_db_sha256: String,
+    sig_db_provenance: String,
     tokenizer: String,
     tokenizer_version: String,
     prompt_template_version: String,
@@ -484,6 +487,7 @@ fn node_ref(node: &GraphNode) -> NodeRefCtx {
         id: node.id.clone(),
         name_inline: quote_untrusted_inline(&node.name),
         status: node.status.clone(),
+        library_provenance: node.library_provenance.clone(),
     }
 }
 
@@ -612,6 +616,7 @@ fn build_step_context(
             token_count: node.token_count,
             topo_order: node.topo_order,
             assumes,
+            library_provenance: node.library_provenance.clone(),
             body: rendered_body,
         });
     }
@@ -638,6 +643,7 @@ fn build_step_context(
         binary_name_inline: quote_untrusted_inline(&plan.binary.name),
         zword_version: plan.tool.zword_version.clone(),
         sig_db_sha256: plan.tool.sig_db_sha256.clone(),
+        sig_db_provenance: plan.tool.sig_db_provenance.clone(),
         tokenizer: plan.tool.tokenizer.clone(),
         tokenizer_version: plan.tool.tokenizer_version.clone(),
         prompt_template_version: plan.tool.prompt_template_version.clone(),

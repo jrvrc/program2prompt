@@ -7,6 +7,7 @@
 - binary_name: {{{binary_name_inline}}}
 - zword_version: `{{zword_version}}`
 - sig_db_sha256: `{{sig_db_sha256}}`
+- sig_db_provenance: `{{sig_db_provenance}}`
 - tokenizer: `{{tokenizer}}` (`{{tokenizer_version}}`)
 - prompt_template: `{{prompt_template_version}}` (`{{prompt_template_sha256}}`)
 - mode: `{{mode}}`
@@ -40,14 +41,14 @@
 
 ## Entrypoints
 {{#each entrypoints}}
-- `{{id}}` {{{name_inline}}} [status: {{status}}]
+- `{{id}}` {{{name_inline}}} [status: {{status}}]{{#if library_provenance}} [library_provenance: {{library_provenance}}]{{/if}}
 {{/each}}
 {{/if}}
 {{#if has_exports}}
 
 ## Exports
 {{#each exports}}
-- `{{id}}` {{{name_inline}}} [status: {{status}}]
+- `{{id}}` {{{name_inline}}} [status: {{status}}]{{#if library_provenance}} [library_provenance: {{library_provenance}}]{{/if}}
 {{/each}}
 {{/if}}
 {{#if has_import_groups}}
@@ -106,6 +107,9 @@ Return one compact JSON object for every leaf step, replacing each placeholder. 
 - relevance: {{relevance}}
 - token_count: {{token_count}}
 - topo_order: {{topo_order}}
+{{#if library_provenance}}
+- library_provenance: `{{library_provenance}}`
+{{/if}}
 {{#each assumes}}
 - // assumes: {{{this}}}
 {{/each}}

@@ -435,6 +435,7 @@ mod tests {
             tool: crate::graph::ToolInfo {
                 zword_version: "0.2.6".to_string(),
                 sig_db_sha256: String::new(),
+                sig_db_provenance: "none".to_string(),
                 tokenizer: "cl100k".to_string(),
                 tokenizer_version: "0.12.1".to_string(),
                 prompt_template_version: "5".to_string(),

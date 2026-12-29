@@ -18,14 +18,16 @@ against SQLite. Every stage up to and including prompt files and packed
 map-reduce prompts is byte-for-byte reproducible; only the external LLM
 inference step is non-deterministic.
 
-## Status (v0.4.0)
+## Status (v0.5.0)
 
-- **Current release:** `v0.4.0`.
+- **Current release:** `v0.5.0`.
 - **Prompt template:** version `6`, SHA-256
-  `0c54bf67a84c22eeb1d5cff97456b0612c17cba00b0ceb2a1d565f43d0b0be9c`.
+  `35a34dc0a73fcda656f012a904c1000f5bf6e008622c49cc5724f66fe5f8619e`.
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
-  and rejects other versions. No static-library signature DB is applied yet
-  (`sig_db_sha256` is empty).
+  and rejects other versions. Optional user-supplied `--sig-db <set-file>`
+  uses `zword libsig-apply --set-file` / `libsig-matches` to tag matched
+  functions `library` with `libsig` provenance; no signature sets are bundled,
+  and fixture-supplied library flags are recorded as `inferred`.
 - **Verified binary path:** real-binary extraction, planning, and rendering
   have been verified against x86-64 Linux ELF binaries (including
   `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures).
@@ -118,6 +120,13 @@ such as GNU grep.
   0.2.6` support and are not covered by repository fixtures or tests yet:
   cross-compilers and non-x86_64 Rust targets were unavailable in this
   environment, so only x86-64 Linux ELF was tested.
+- **User-supplied signature sets.** `--sig-db` accepts only user-supplied
+  `zword` library signature set files (regular, non-symlink, bounded regular
+  files); `program2prompt` never bundles third-party or system-library
+  signature databases. Signature-supplied names are treated as untrusted
+  binary-like text and escaped/fenced like symbols. In `--fixture` mode no
+  signature matching runs; fixture `library` flags are marked `inferred`, not
+  `libsig`.
 - **LLM output remains untrusted.** `check-citations` verifies that cited IDs
   exist in the extracted database; it does not prove that the surrounding
   analysis is correct. Review model output before relying on it.
@@ -609,11 +618,40 @@ report mode/budget/tokenizer/template and other metadata changes, requested and
 resolved seed changes, added/removed/changed function representations, edge
 and edge-stub additions/removals, and `estimated_tokens_delta`.
 
+### Static-Library Signatures (`--sig-db`)
+
+Pinned `zword 0.2.6` exposes library signature sets through `libsig-build
+--output <set-file>` (from static libraries/objects) and `libsig-apply
+--set-file <set-file>` / `libsig-matches`. `program2prompt` intentionally does
+not ship any signature sets. Supply only a signature set you are authorized to
+use:
+
+```bash
+program2prompt build ./target.bin \
+  --budget 8000 \
+  --sig-db ./my-self-owned.libsig \
+  --out ./sig_out
+```
+
+`--sig-db` validates the path (regular, non-symlink, ≤64 MiB), computes
+`sig_db_sha256`, runs `zword libsig-apply --set-file ... --no-build-system`
+then `zword libsig-matches`, and tags matched/`shown` functions as `library`
+with `library_provenance: "libsig"` and the inferred signature name. The hash
+and provenance are recorded in SQLite `meta`, `graph.json`, `plan.json`, and
+prompt headers; library counts remain visible in `pruning`. Verified
+symbol-table names win over inferred signature names. With `--fixture`, no
+`zword` matching runs: fixture library flags and any supplied `--sig-db` hash
+are recorded with provenance `inferred`. Signature-supplied names flow through
+the same inline escaping and `<untrusted_text>` fencing as binary symbols;
+`program2prompt` does not parse the signature file format itself (pinned
+`zword` does), so no local parser/fuzz target exists; malformed-path
+regression tests cover invalid `--sig-db` inputs.
+
 ## Complete CLI Reference
 
 ```text
-program2prompt extract <binary> --db <path> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt extract <binary> --db <path> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
 program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
 program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget] [--reduce-budget <tokens>]
@@ -653,6 +691,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--store <dir>` | `extract`, `build` | `.zword` | Caller-supplied `zword` store directory; ignored when `--fixture` is used. |
 | `--zword <path>` | `extract`, `build` | `zword` | Executable verified to be **zword 0.2.6**; ignored when `--fixture` is used. |
 | `--fixture <json>` | `extract`, `build` | None | Use a normalized recorded fixture instead of invoking `zword`; useful for offline/CI runs. |
+| `--sig-db <set-file>` | `extract`, `build` | None (off) | Optional user-supplied `zword` library signature set file passed to `libsig-apply --set-file`; must be a regular non-symlink file ≤64 MiB, and its SHA-256/provenance are recorded. Never bundled; with `--fixture`, fixture library flags are marked `inferred`. |
 | `--db <path>` | `extract`, `inspect`, `check-citations`, `pack-reduce` | Required | SQLite database path. `extract` creates/replaces it; the other commands read it. |
 | `--input <file\|->` | `check-citations` | Required | Text file to scan, or `-` to read stdin. |
 | `--plan <plan.json>` | `pack-reduce` | Required | Must be a `map-reduce` plan; adjacent `prompt-reduce.md` supplies the rendered slots. |
@@ -691,12 +730,15 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 `build` writes deterministic JSON and Markdown artifacts:
 
 - **`graph.json`** — `schema_version`, `binary` (`sha256`, `name`), `tool`
-  (`zword_version`, `sig_db_sha256`, `tokenizer`, `tokenizer_version`,
-  `prompt_template_version`, `prompt_template_sha256`), `nodes`, `edges`,
+  (`zword_version`, `sig_db_sha256`, `sig_db_provenance`, `tokenizer`,
+  `tokenizer_version`, `prompt_template_version`, `prompt_template_sha256`),
+  `nodes` (with optional `library_provenance: "inferred" | "libsig"` on
+  library-tagged functions), `edges`,
   `sccs`, `condensation_edges`, and `stats`. Canonical node IDs use
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
-- **`plan.json`** — `schema_version`, `mode`, `binary`, `tool`, `budget`,
+- **`plan.json`** — `schema_version`, `mode`, `binary`, `tool` (including
+  `sig_db_sha256` and `sig_db_provenance`), `budget`,
   optional `reduce_budget` (map-reduce), `estimated_tokens`, `full_app_tokens`, `direction`, `focus_categories`,
   `sinks`, `pruning`, `requested_seeds`, `resolved_seeds`, and ordered `steps`.
   `pruning` records app-function representation counts (`full`, `digest`,
@@ -707,7 +749,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `omitted_xrefs`, `reachable_from_entry`, optional `shortest_path`, capped
   `alternate_dag_paths` with `alternate_dag_paths_saturated`,
   `alternate_dag_paths_kind: "condensation_dag"`, and
-  `alternate_dag_paths_cap`).
+  `alternate_dag_paths_cap`), plus optional `library_functions` /
+  `library_inferred` / `library_libsig` counts when library functions exist.
   Each step records `step_id`, `title`, `node_ids`, `representations` (`full`,
   `digest` with `excerpt_lines`, or `stub`; each entry also records its
   `estimated_tokens`, and digests include `digest_sha256`,
@@ -717,7 +760,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `hub_node_ids`.
 - **`prompt-001.md` / `prompt-NNN.md` / `prompt-reduce.md`** — canonical
   Markdown rendered from the plan and pinned prompt template. Headers record
-  binary hash/name, `zword` version, signature-db hash, tokenizer name/version,
+  binary hash/name, `zword` version, signature-db hash and provenance
+  (`none` / `inferred` / `libsig`), tokenizer name/version,
   prompt-template version/SHA-256, mode, token budget (and `leaf_budget` /
   `reduce_budget` in `prompt-reduce.md`), estimated tokens, a
   concise `- pruning:` accounting line, optional `## Sink paths` records before
@@ -730,8 +774,10 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 
 The prompt template is versioned (`6` in v0.5.0), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes
-`tokenizer`, `tokenizer_version`, `prompt_template_version`, and
-`prompt_template_sha256` alongside extraction metadata.
+`tokenizer`, `tokenizer_version`, `prompt_template_version`,
+`prompt_template_sha256`, `sig_db_sha256`, and `sig_db_provenance` alongside
+extraction metadata; node rows retain `library_provenance` for library-tagged
+functions.
 
 ## Security & Prompt-Injection Hardening
 
@@ -774,7 +820,7 @@ tests cover exact rendered bytes.
 
 Planned work from `v0.5.0` through `v1.0.0` is tracked in
 [`ROADMAP.md`](ROADMAP.md). Roadmap items are planned and subject to change;
-only the features documented in this README are implemented in `v0.4.0`.
+only the features documented in this README are implemented in `v0.5.0`.
 
 ## Development & Verification
 
@@ -795,7 +841,8 @@ cargo build --offline
   reporting, exact pruning-accounting reconciliation,
   map-reduce DAG acyclicity/budget checks, separate reduce budgets and
   `pack-reduce` `--reduce-budget`/`--strict-budget`, graph/plan `diff` output,
-  changed-digest deltas,
+  changed-digest deltas, `--sig-db` path/provenance/library tagging and
+  adversarial signature-name escaping,
   `pack-reduce` schema/citation/fencing/budget validation and determinism,
   tokenizer metadata consistency, and citation-check reports.
 - `cargo build --offline` verifies the pinned dependency set builds without

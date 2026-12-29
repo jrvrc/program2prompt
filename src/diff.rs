@@ -560,6 +560,10 @@ fn plan_metadata_fields(plan: &Plan) -> Result<BTreeMap<String, Value>> {
         Value::String(plan.tool.sig_db_sha256.clone()),
     );
     fields.insert(
+        "tool.sig_db_provenance".to_string(),
+        Value::String(plan.tool.sig_db_provenance.clone()),
+    );
+    fields.insert(
         "tool.tokenizer".to_string(),
         Value::String(plan.tool.tokenizer.clone()),
     );
@@ -956,6 +960,7 @@ mod tests {
             is_entry: false,
             is_export: false,
             is_import: false,
+            library_provenance: String::new(),
             noise: noise.to_string(),
             status: status.to_string(),
             untrusted: true,
@@ -978,6 +983,7 @@ mod tests {
             tool: ToolInfo {
                 zword_version: "0.2.6".to_string(),
                 sig_db_sha256: String::new(),
+                sig_db_provenance: "none".to_string(),
                 tokenizer: "p2p-heuristic".to_string(),
                 tokenizer_version: "1".to_string(),
                 prompt_template_version: "5".to_string(),
@@ -1020,6 +1026,7 @@ mod tests {
             tool: ToolInfo {
                 zword_version: "0.2.6".to_string(),
                 sig_db_sha256: String::new(),
+                sig_db_provenance: "none".to_string(),
                 tokenizer: "p2p-heuristic".to_string(),
                 tokenizer_version: "1".to_string(),
                 prompt_template_version: "5".to_string(),
