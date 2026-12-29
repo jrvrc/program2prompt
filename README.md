@@ -33,12 +33,8 @@ reproducible; only the external LLM inference step is non-deterministic.
 - **Verified binary path:** real-binary extraction, planning, and rendering
   have been verified against x86-64 Linux ELF binaries (including
   `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures).
-  Additional ARM64 ELF, Windows PE, and macOS Mach-O validation could not be
-  run in the `v0.6.0` build environment because no cross-compilers
-  (`aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`, `zig`, `clang`) or
-  non-x86_64 Rust targets were installed; only x86-64 Linux ELF is verified
-  and no cross-format fixtures are committed. See
-  [`docs/zword-cli.md`](docs/zword-cli.md).
+  ARM64 ELF, Windows PE, and macOS Mach-O are not yet covered by repository
+  fixtures or tests. See [`docs/zword-cli.md`](docs/zword-cli.md).
 - **Offline boundary:** all implemented commands are local; the pipeline does
   not make network calls or invoke an LLM API.
 
@@ -147,10 +143,8 @@ such as GNU grep.
 - For offline/CI use, recorded normalized fixtures can be supplied with
   `--fixture` instead of `zword`.
 - The real-binary path is currently verified on x86-64 Linux ELF binaries.
-  ARM64 ELF, Windows PE, and macOS Mach-O were not testable here because no
-  cross-compilers or non-x86_64 Rust targets were installed; they remain
-  unvalidated by repository fixtures or tests (see
-  [`docs/zword-cli.md`](docs/zword-cli.md)).
+  ARM64 ELF, Windows PE, and macOS Mach-O remain unvalidated by repository
+  fixtures or tests (see [`docs/zword-cli.md`](docs/zword-cli.md)).
 
 ### Building from source
 

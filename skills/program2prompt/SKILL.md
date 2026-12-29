@@ -154,7 +154,7 @@ program2prompt check-citations --db ./out/program.db --input ./analysis.md
 
 ## Known limitations (v0.6.0)
 
-- Real-binary extraction/planning is verified on **x86-64 Linux ELF** binaries with pinned `zword 0.2.6`; ARM64 ELF, PE, and Mach-O are unvalidated because no cross-compilers/non-x86_64 Rust targets were available in the validation environment.
+- Real-binary extraction/planning is verified on **x86-64 Linux ELF** binaries with pinned `zword 0.2.6`; ARM64 ELF, PE, and Mach-O remain unvalidated by repository fixtures or tests.
 - Signature classification is optional and strictly user-supplied (`--sig-db`); no signature sets are bundled. Without `--sig-db` (or in `--fixture` mode, where library flags are `inferred`) classification relies on thunk/CRT heuristics.
 - `[status: partial]` bodies and inferred `entry_callback` edges (e.g. `_start` → `main` on stripped binaries) must be flagged as partial/inferred, not treated as confirmed direct calls.
 - Indirect calls beyond PLT thunks and `__libc_start_main` callback recovery are not resolved; missing direct edges do not prove absence of a call.
