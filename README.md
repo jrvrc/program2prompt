@@ -34,7 +34,7 @@ reproducible; only the external LLM inference step is non-deterministic.
   have been verified against x86-64 Linux ELF binaries (including
   `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures).
   Additional ARM64 ELF, Windows PE, and macOS Mach-O validation could not be
-  run in the `v0.5.0` build environment because no cross-compilers
+  run in the `v0.6.0` build environment because no cross-compilers
   (`aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`, `zig`, `clang`) or
   non-x86_64 Rust targets were installed; only x86-64 Linux ELF is verified
   and no cross-format fixtures are committed. See
@@ -117,7 +117,7 @@ such as GNU grep.
   or sensitive data from the target binary. Review prompts before sending them
   to external services, use a local model or offline flow for confidential
   targets, and do not send material without authorization.
-- **Current compatibility limits.** `v0.5.0` is verified on x86-64 Linux ELF
+- **Current compatibility limits.** `v0.6.0` is verified on x86-64 Linux ELF
   binaries (on a Linux host). ARM64 ELF, PE, and Mach-O targets are not yet
   covered by repository fixtures or tests.
 - **User-supplied signature sets.** `--sig-db` accepts only user-supplied
@@ -853,7 +853,7 @@ tests cover exact rendered bytes.
 
 ## Roadmap
 
-Planned work from `v0.5.0` through `v1.0.0` is tracked in
+Planned work from `v0.7.0` through `v1.0.0` is tracked in
 [`ROADMAP.md`](ROADMAP.md). Roadmap items are planned and subject to change;
 only the features documented in this README are implemented in `v0.6.0`.
 
