@@ -6,11 +6,11 @@ use serde::Serialize;
 
 use crate::db::BodyRecord;
 use crate::graph::{is_call_like_kind, Graph, GraphNode};
-use crate::plan::{Plan, PlanEdge, PlanStep};
+use crate::plan::{sink_record_line, Plan, PlanEdge, PlanStep};
 use crate::tokenizer::Tokenizer;
 use crate::util::sha256_hex;
 
-pub const PROMPT_TEMPLATE_VERSION: &str = "5";
+pub const PROMPT_TEMPLATE_VERSION: &str = "6";
 pub const PROMPT_TEMPLATE: &str = include_str!("prompt.hbs");
 
 pub fn prompt_template_sha256() -> String {
@@ -168,12 +168,16 @@ struct PromptCtx {
     prompt_template_sha256: String,
     mode: String,
     budget: usize,
+    reduce_budget: usize,
+    has_reduce_budget: bool,
     estimated_tokens: usize,
     pruning_summary: String,
     step_id: String,
     title: String,
     has_deduped_headers: bool,
     deduped_headers: Vec<String>,
+    has_sink_paths: bool,
+    sink_paths: Vec<String>,
     has_entrypoints: bool,
     entrypoints: Vec<NodeRefCtx>,
     has_exports: bool,
@@ -606,6 +610,12 @@ fn build_step_context(
     }
 
     let leaf_slots: Vec<String> = step.leaf_step_ids.clone();
+    let sink_paths: Vec<String> = plan
+        .pruning
+        .sink_records
+        .iter()
+        .map(sink_record_line)
+        .collect();
     let mut pruning_summary = plan.pruning.summary_line();
     if !plan.focus_categories.is_empty() || !plan.sinks.is_empty() {
         pruning_summary.push_str(&format!(
@@ -627,12 +637,16 @@ fn build_step_context(
         prompt_template_sha256: plan.tool.prompt_template_sha256.clone(),
         mode: plan.mode.clone(),
         budget: plan.budget,
+        reduce_budget: 0,
+        has_reduce_budget: false,
         estimated_tokens: step.estimated_tokens,
         pruning_summary,
         step_id: step.step_id.clone(),
         title: step.title.clone(),
         has_deduped_headers: !deduped_headers.is_empty(),
         deduped_headers,
+        has_sink_paths: !sink_paths.is_empty(),
+        sink_paths,
         has_entrypoints: !entrypoints.is_empty(),
         entrypoints,
         has_exports: !exports.is_empty(),

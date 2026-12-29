@@ -119,6 +119,7 @@ Always inspect `plan.json` and/or the prompt header `- pruning:` line before rea
 - App functions: `full + digest + stub + omitted == total_app_functions`
 - Edges: `edges_included + edges_stubbed + edges_omitted == total_edges`
 - Matching sink xrefs: `matching_sink_xrefs_included + matching_sink_xrefs_omitted == matching_sink_xrefs_total`
+- Per-sink `pruning.sink_records[]`: `included_xrefs + omitted_xrefs == total_xrefs`, with one deterministic `shortest_path`, capped `alternate_dag_paths` (condensation-DAG count, cap 1000, check `alternate_dag_paths_saturated`), or `unreachable_from_entry (xrefs: N)` when no entry path exists. The prompt renders a `## Sink paths` section before bodies.
 
 In your final answer, explicitly disclose what was truncated or omitted (`digest`, `stub`, `omitted`, `edges_omitted`, `matching_sink_xrefs_omitted`) and which functions are `[status: partial]`. **Never claim a binary does NOT call or reference something if relevant edges/xrefs were omitted or if calls may be indirect.** Phrase conclusions as bounded by the included slice/budget.
 

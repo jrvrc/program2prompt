@@ -21,6 +21,7 @@ const MAP_REDUCE_LEAF_SAFETY_TOKENS: usize = 384;
 const MAP_REDUCE_REDUCE_SAFETY_TOKENS: usize = 192;
 const SKELETON_KEY_STRING_LIMIT: usize = 12;
 const SKELETON_TOP_EDGE_LIMIT: usize = 64;
+const ALTERNATE_DAG_PATH_CAP: u64 = 1000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlanEdge {
@@ -75,12 +76,29 @@ pub struct PlanStep {
     pub edge_stubs: Vec<PlanEdge>,
     pub top_edges: Vec<PlanEdge>,
     pub hub_node_ids: Vec<String>,
+    #[serde(skip)]
+    pub sink_section_lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct FocusCategoryMatch {
     pub category: String,
     pub matched_sink_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SinkRecord {
+    pub sink_id: String,
+    pub total_xrefs: usize,
+    pub included_xrefs: usize,
+    pub omitted_xrefs: usize,
+    pub reachable_from_entry: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortest_path: Option<Vec<String>>,
+    pub alternate_dag_paths: u64,
+    pub alternate_dag_paths_saturated: bool,
+    pub alternate_dag_paths_kind: String,
+    pub alternate_dag_paths_cap: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -104,6 +122,8 @@ pub struct PruningAccounting {
     pub matching_sink_xrefs_included: usize,
     #[serde(default)]
     pub matching_sink_xrefs_omitted: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sink_records: Vec<SinkRecord>,
 }
 
 impl PruningAccounting {
@@ -195,6 +215,31 @@ impl Default for PlanOptions {
             sinks: Vec::new(),
         }
     }
+}
+
+pub fn sink_record_line(record: &SinkRecord) -> String {
+    let path = match &record.shortest_path {
+        Some(path) if record.reachable_from_entry => {
+            let ids: Vec<String> = path.iter().map(|id| format!("`{id}`")).collect();
+            format!("shortest_path={}", ids.join(" -> "))
+        }
+        _ => format!("unreachable_from_entry (xrefs: {})", record.total_xrefs),
+    };
+    format!(
+        "- `{}`: {}; xrefs included={} omitted={} total={}; alternate_dag_paths={}{} (condensation_dag, cap={})",
+        record.sink_id,
+        path,
+        record.included_xrefs,
+        record.omitted_xrefs,
+        record.total_xrefs,
+        record.alternate_dag_paths,
+        if record.alternate_dag_paths_saturated {
+            "+"
+        } else {
+            ""
+        },
+        record.alternate_dag_paths_cap
+    )
 }
 
 pub const ENTRY_SEED: &str = "entry";
@@ -374,11 +419,21 @@ struct SinkXref {
     kind: String,
 }
 
+#[derive(Clone, Debug)]
+struct SinkPathInfo {
+    sink_id: String,
+    shortest_path: Option<Vec<String>>,
+    alternate_dag_paths: u64,
+    alternate_dag_paths_saturated: bool,
+}
+
 struct FocusAnalysis {
     active: bool,
     matched_sinks: BTreeSet<String>,
     category_matches: Vec<FocusCategoryMatch>,
     sink_xrefs: Vec<SinkXref>,
+    sink_paths: Vec<SinkPathInfo>,
+    reserved_path_edges: Vec<GraphEdge>,
     sink_distance: BTreeMap<String, u32>,
     entry_distance: BTreeMap<String, u32>,
 }
@@ -406,6 +461,316 @@ fn bfs_distances(
         }
     }
     distances
+}
+
+fn sink_xref_included(
+    xref: &SinkXref,
+    included_edges: &BTreeSet<(String, String, String)>,
+) -> bool {
+    match &xref.via_thunk {
+        Some(thunk_id) => included_edges.contains(&(
+            xref.from_app_id.clone(),
+            thunk_id.clone(),
+            xref.kind.clone(),
+        )),
+        None => included_edges.contains(&(
+            xref.from_app_id.clone(),
+            xref.sink_id.clone(),
+            xref.kind.clone(),
+        )),
+    }
+}
+
+fn cap_add_u64(a: u64, a_sat: bool, b: u64, b_sat: bool) -> (u64, bool) {
+    if a_sat || b_sat {
+        return (ALTERNATE_DAG_PATH_CAP, true);
+    }
+    match a.checked_add(b) {
+        Some(sum) if sum > ALTERNATE_DAG_PATH_CAP => (ALTERNATE_DAG_PATH_CAP, true),
+        Some(sum) => (sum, false),
+        None => (ALTERNATE_DAG_PATH_CAP, true),
+    }
+}
+
+type CallAdjacency = BTreeMap<String, BTreeSet<String>>;
+type CollapsedEdgeMap = BTreeMap<(String, String), Vec<GraphEdge>>;
+
+fn collapsed_call_adjacency(
+    graph: &Graph,
+    nodes_by_id: &BTreeMap<&str, &GraphNode>,
+    matched_sinks: &BTreeSet<String>,
+) -> (CallAdjacency, CollapsedEdgeMap) {
+    let mut out_edges: BTreeMap<&str, Vec<&GraphEdge>> = BTreeMap::new();
+    for edge in &graph.edges {
+        if is_call_like_kind(&edge.kind) {
+            out_edges
+                .entry(edge.from_id.as_str())
+                .or_default()
+                .push(edge);
+        }
+    }
+    let mut adjacency: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut edge_map: BTreeMap<(String, String), Vec<GraphEdge>> = BTreeMap::new();
+    let insert = |from: &str,
+                  to: &str,
+                  raw_edges: Vec<GraphEdge>,
+                  adjacency: &mut BTreeMap<String, BTreeSet<String>>,
+                  edge_map: &mut BTreeMap<(String, String), Vec<GraphEdge>>| {
+        if from == to || raw_edges.is_empty() {
+            return;
+        }
+        adjacency
+            .entry(from.to_string())
+            .or_default()
+            .insert(to.to_string());
+        edge_map
+            .entry((from.to_string(), to.to_string()))
+            .or_insert(raw_edges);
+    };
+    for node in &graph.nodes {
+        if node.kind != "function" {
+            continue;
+        }
+        adjacency.entry(node.id.clone()).or_default();
+        let Some(edges) = out_edges.get(node.id.as_str()) else {
+            continue;
+        };
+        for edge in edges {
+            let Some(target) = nodes_by_id.get(edge.to_id.as_str()) else {
+                continue;
+            };
+            if target.kind == "import" && matched_sinks.contains(&target.id) {
+                insert(
+                    &node.id,
+                    &target.id,
+                    vec![(*edge).clone()],
+                    &mut adjacency,
+                    &mut edge_map,
+                );
+                continue;
+            }
+            if target.kind != "function" {
+                continue;
+            }
+            if target.noise == "thunk" {
+                if let Some(thunk_edges) = out_edges.get(target.id.as_str()) {
+                    for thunk_edge in thunk_edges {
+                        let Some(thunk_target) = nodes_by_id.get(thunk_edge.to_id.as_str()) else {
+                            continue;
+                        };
+                        if thunk_target.kind == "import" && matched_sinks.contains(&thunk_target.id)
+                        {
+                            // Thunk-collapsed representation: caller -> sink, with
+                            // the raw caller -> thunk edge kept for edge inclusion.
+                            insert(
+                                &node.id,
+                                &thunk_target.id,
+                                vec![(*edge).clone()],
+                                &mut adjacency,
+                                &mut edge_map,
+                            );
+                        } else if thunk_target.kind == "function" && thunk_target.noise != "thunk" {
+                            insert(
+                                &node.id,
+                                &thunk_target.id,
+                                vec![(*edge).clone(), (*thunk_edge).clone()],
+                                &mut adjacency,
+                                &mut edge_map,
+                            );
+                        }
+                    }
+                }
+            } else {
+                insert(
+                    &node.id,
+                    &target.id,
+                    vec![(*edge).clone()],
+                    &mut adjacency,
+                    &mut edge_map,
+                );
+            }
+        }
+    }
+    (adjacency, edge_map)
+}
+
+fn shortest_path_to_sink(
+    sink_id: &str,
+    entry_sources: &BTreeSet<String>,
+    adjacency: &BTreeMap<String, BTreeSet<String>>,
+) -> Option<Vec<String>> {
+    let mut reverse: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (from, targets) in adjacency {
+        for to in targets {
+            reverse.entry(to.clone()).or_default().insert(from.clone());
+        }
+    }
+    let mut distances: BTreeMap<String, u32> = BTreeMap::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    distances.insert(sink_id.to_string(), 0);
+    queue.push_back(sink_id.to_string());
+    while let Some(current) = queue.pop_front() {
+        let distance = distances[&current];
+        if let Some(predecessors) = reverse.get(&current) {
+            for predecessor in predecessors {
+                if !distances.contains_key(predecessor) {
+                    distances.insert(predecessor.clone(), distance.saturating_add(1));
+                    queue.push_back(predecessor.clone());
+                }
+            }
+        }
+    }
+    let mut best_entry: Option<(u32, String)> = None;
+    for entry in entry_sources {
+        if let Some(&distance) = distances.get(entry) {
+            let candidate = (distance, entry.clone());
+            if best_entry
+                .as_ref()
+                .is_none_or(|current| candidate < *current)
+            {
+                best_entry = Some(candidate);
+            }
+        }
+    }
+    let (_, mut current) = best_entry?;
+    let mut path = vec![current.clone()];
+    while current != sink_id {
+        let current_distance = *distances.get(&current)?;
+        let next = adjacency
+            .get(&current)?
+            .iter()
+            .find(|neighbor| {
+                distances
+                    .get(*neighbor)
+                    .is_some_and(|&distance| distance + 1 == current_distance)
+            })?
+            .clone();
+        current = next;
+        path.push(current.clone());
+    }
+    Some(path)
+}
+
+fn alternate_dag_path_counts(
+    graph: &Graph,
+    entry_sources: &BTreeSet<String>,
+    sink_xrefs: &[SinkXref],
+    matched_sinks: &BTreeSet<String>,
+) -> BTreeMap<String, (u64, bool)> {
+    let mut scc_by_node: BTreeMap<&str, String> = BTreeMap::new();
+    for node in &graph.nodes {
+        if node.kind == "function" {
+            if let Some(scc_id) = &node.scc_id {
+                scc_by_node.insert(node.id.as_str(), scc_id.clone());
+            }
+        }
+    }
+    for scc in &graph.sccs {
+        for member in &scc.members {
+            scc_by_node.insert(member.as_str(), scc.id.clone());
+        }
+    }
+    let mut scc_ids: BTreeSet<String> = graph.sccs.iter().map(|scc| scc.id.clone()).collect();
+    for scc_id in scc_by_node.values() {
+        scc_ids.insert(scc_id.clone());
+    }
+    let mut adjacency: BTreeMap<String, BTreeSet<String>> = scc_ids
+        .iter()
+        .map(|id| (id.clone(), BTreeSet::new()))
+        .collect();
+    for edge in &graph.condensation_edges {
+        if edge.from_id != edge.to_id {
+            adjacency
+                .entry(edge.from_id.clone())
+                .or_default()
+                .insert(edge.to_id.clone());
+            adjacency.entry(edge.to_id.clone()).or_default();
+        }
+    }
+    let mut indegree: BTreeMap<String, usize> =
+        adjacency.keys().map(|id| (id.clone(), 0)).collect();
+    for targets in adjacency.values() {
+        for target in targets {
+            *indegree.entry(target.clone()).or_default() += 1;
+        }
+    }
+    let mut ready: BTreeSet<String> = indegree
+        .iter()
+        .filter(|(_, &degree)| degree == 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut topo = Vec::with_capacity(adjacency.len());
+    while let Some(current) = ready.iter().next().cloned() {
+        ready.remove(&current);
+        topo.push(current.clone());
+        if let Some(targets) = adjacency.get(&current) {
+            for target in targets {
+                if let Some(degree) = indegree.get_mut(target) {
+                    *degree = degree.saturating_sub(1);
+                    if *degree == 0 {
+                        ready.insert(target.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut ways: BTreeMap<String, (u64, bool)> = adjacency
+        .keys()
+        .map(|id| (id.clone(), (0, false)))
+        .collect();
+    let mut entry_sccs: BTreeSet<String> = BTreeSet::new();
+    for entry in entry_sources {
+        if let Some(scc_id) = scc_by_node.get(entry.as_str()) {
+            entry_sccs.insert(scc_id.clone());
+        }
+    }
+    for scc_id in &entry_sccs {
+        ways.insert(scc_id.clone(), (1, false));
+    }
+    for current in topo {
+        let (current_ways, current_saturated) = ways.get(&current).copied().unwrap_or((0, false));
+        if current_ways == 0 && !current_saturated {
+            continue;
+        }
+        let targets = adjacency.get(&current).cloned().unwrap_or_default();
+        for target in targets {
+            let (target_ways, target_saturated) = ways.get(&target).copied().unwrap_or((0, false));
+            let (sum, saturated) = cap_add_u64(
+                target_ways,
+                target_saturated,
+                current_ways,
+                current_saturated,
+            );
+            ways.insert(target, (sum, saturated));
+        }
+    }
+
+    let mut sink_targets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for sink in matched_sinks {
+        sink_targets.entry(sink.clone()).or_default();
+    }
+    for xref in sink_xrefs {
+        if let Some(scc_id) = scc_by_node.get(xref.from_app_id.as_str()) {
+            sink_targets
+                .entry(xref.sink_id.clone())
+                .or_default()
+                .insert(scc_id.clone());
+        }
+    }
+    let mut counts = BTreeMap::new();
+    for (sink_id, target_sccs) in sink_targets {
+        let mut total = 0u64;
+        let mut saturated = false;
+        for scc_id in target_sccs {
+            if let Some(&(count, is_saturated)) = ways.get(&scc_id) {
+                let (sum, is_sat) = cap_add_u64(total, saturated, count, is_saturated);
+                total = sum;
+                saturated = is_sat;
+            }
+        }
+        counts.insert(sink_id, (total, saturated));
+    }
+    counts
 }
 
 impl FocusAnalysis {
@@ -501,7 +866,7 @@ impl FocusAnalysis {
         }
         let entry_distance = bfs_distances(&entry_sources, &function_out);
 
-        let mut sink_xrefs = BTreeSet::new();
+        let mut sink_xrefs_set = BTreeSet::new();
         for edge in &graph.edges {
             if !matched_sinks.contains(&edge.to_id) {
                 continue;
@@ -513,7 +878,7 @@ impl FocusAnalysis {
                 continue;
             }
             if from.noise == "app" {
-                sink_xrefs.insert(SinkXref {
+                sink_xrefs_set.insert(SinkXref {
                     from_app_id: from.id.clone(),
                     sink_id: edge.to_id.clone(),
                     via_thunk: None,
@@ -522,7 +887,7 @@ impl FocusAnalysis {
             } else if from.noise == "thunk" {
                 if let Some(callers) = thunk_callers.get(&from.id) {
                     for (app_id, call_kind) in callers {
-                        sink_xrefs.insert(SinkXref {
+                        sink_xrefs_set.insert(SinkXref {
                             from_app_id: app_id.clone(),
                             sink_id: edge.to_id.clone(),
                             via_thunk: Some(from.id.clone()),
@@ -532,15 +897,117 @@ impl FocusAnalysis {
                 }
             }
         }
+        let sink_xrefs: Vec<SinkXref> = sink_xrefs_set.into_iter().collect();
+
+        let (adjacency, edge_map) = collapsed_call_adjacency(graph, nodes_by_id, &matched_sinks);
+        let alternate_counts =
+            alternate_dag_path_counts(graph, &entry_sources, &sink_xrefs, &matched_sinks);
+        let mut reserved_path_edges: BTreeSet<GraphEdge> = BTreeSet::new();
+        let mut sink_paths = Vec::with_capacity(matched_sinks.len());
+        for sink_id in &matched_sinks {
+            let shortest_path = shortest_path_to_sink(sink_id, &entry_sources, &adjacency);
+            if let Some(path) = &shortest_path {
+                for pair in path.windows(2) {
+                    if let Some(raw_edges) = edge_map.get(&(pair[0].clone(), pair[1].clone())) {
+                        reserved_path_edges.extend(raw_edges.iter().cloned());
+                    }
+                }
+            }
+            let (alternate_dag_paths, alternate_dag_paths_saturated) =
+                alternate_counts.get(sink_id).copied().unwrap_or((0, false));
+            sink_paths.push(SinkPathInfo {
+                sink_id: sink_id.clone(),
+                shortest_path,
+                alternate_dag_paths,
+                alternate_dag_paths_saturated,
+            });
+        }
 
         Self {
             active,
             matched_sinks,
             category_matches,
-            sink_xrefs: sink_xrefs.into_iter().collect(),
+            sink_xrefs,
+            sink_paths,
+            reserved_path_edges: reserved_path_edges.into_iter().collect(),
             sink_distance,
             entry_distance,
         }
+    }
+
+    fn sink_records(&self, included_edges: &BTreeSet<(String, String, String)>) -> Vec<SinkRecord> {
+        let mut xrefs_by_sink: BTreeMap<&str, Vec<&SinkXref>> = BTreeMap::new();
+        for xref in &self.sink_xrefs {
+            xrefs_by_sink
+                .entry(xref.sink_id.as_str())
+                .or_default()
+                .push(xref);
+        }
+        self.sink_paths
+            .iter()
+            .map(|info| {
+                let xrefs = xrefs_by_sink
+                    .get(info.sink_id.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let total_xrefs = xrefs.len();
+                let included_xrefs = xrefs
+                    .iter()
+                    .filter(|xref| sink_xref_included(xref, included_edges))
+                    .count();
+                SinkRecord {
+                    sink_id: info.sink_id.clone(),
+                    total_xrefs,
+                    included_xrefs,
+                    omitted_xrefs: total_xrefs.saturating_sub(included_xrefs),
+                    reachable_from_entry: info.shortest_path.is_some(),
+                    shortest_path: info.shortest_path.clone(),
+                    alternate_dag_paths: info.alternate_dag_paths,
+                    alternate_dag_paths_saturated: info.alternate_dag_paths_saturated,
+                    alternate_dag_paths_kind: "condensation_dag".to_string(),
+                    alternate_dag_paths_cap: ALTERNATE_DAG_PATH_CAP,
+                }
+            })
+            .collect()
+    }
+
+    fn sink_section_lines(
+        &self,
+        included_edges: &BTreeSet<(String, String, String)>,
+    ) -> Vec<String> {
+        if !self.active || self.sink_paths.is_empty() {
+            return Vec::new();
+        }
+        self.sink_records(included_edges)
+            .iter()
+            .map(sink_record_line)
+            .collect()
+    }
+
+    fn reserved_path_app_nodes(&self, nodes_by_id: &BTreeMap<&str, &GraphNode>) -> Vec<String> {
+        if !self.active {
+            return Vec::new();
+        }
+        let mut ids = BTreeSet::new();
+        for info in &self.sink_paths {
+            if let Some(path) = &info.shortest_path {
+                for id in path {
+                    if nodes_by_id
+                        .get(id.as_str())
+                        .is_some_and(|node| node.kind == "function" && node.noise == "app")
+                    {
+                        ids.insert(id.clone());
+                    }
+                }
+            }
+        }
+        let mut ids: Vec<String> = ids.into_iter().collect();
+        ids.sort_by(|a, b| {
+            self.skeleton_key(a)
+                .cmp(&self.skeleton_key(b))
+                .then_with(|| a.cmp(b))
+        });
+        ids
     }
 
     fn slice_rank(&self, id: &str) -> u8 {
@@ -1080,6 +1547,7 @@ fn make_full_step(graph: &Graph) -> PlanStep {
         edge_stubs: Vec::new(),
         top_edges: Vec::new(),
         hub_node_ids: Vec::new(),
+        sink_section_lines: Vec::new(),
     }
 }
 
@@ -1169,6 +1637,53 @@ fn slice_neighbors(
     neighbors
 }
 
+fn compact_representation_for_allowance(
+    graph: &Graph,
+    node: &GraphNode,
+    bodies: &BTreeMap<String, BodyRecord>,
+    allowance: usize,
+    tokenizer: &dyn Tokenizer,
+) -> Option<PlanRepresentation> {
+    let mut candidates: Vec<PlanRepresentation> = Vec::new();
+    let full = full_representation(&node.id);
+    if representation_node_cost(graph, node, bodies, &full, tokenizer) <= allowance {
+        candidates.push(full);
+    }
+    let digest = PlanRepresentation {
+        id: node.id.clone(),
+        representation: "digest".to_string(),
+        excerpt_lines: Some(0),
+    };
+    if digest_node_cost(graph, node, bodies, 0, tokenizer) <= allowance {
+        candidates.push(digest);
+    }
+    let stub = PlanRepresentation {
+        id: node.id.clone(),
+        representation: "stub".to_string(),
+        excerpt_lines: None,
+    };
+    if stub_node_cost(node, bodies, tokenizer) <= allowance {
+        candidates.push(stub);
+    }
+    candidates.into_iter().min_by_key(|candidate| {
+        (
+            representation_node_cost(graph, node, bodies, candidate, tokenizer),
+            match candidate.representation.as_str() {
+                "full" => 0u8,
+                "digest" => 1,
+                _ => 2,
+            },
+        )
+    })
+}
+
+fn included_edge_keys(edges: &[PlanEdge]) -> BTreeSet<(String, String, String)> {
+    edges
+        .iter()
+        .map(|edge| (edge.from_id.clone(), edge.to_id.clone(), edge.kind.clone()))
+        .collect()
+}
+
 fn make_slice_step(
     graph: &Graph,
     bodies: &BTreeMap<String, BodyRecord>,
@@ -1202,12 +1717,14 @@ fn make_slice_step(
     let mut selected: BTreeMap<String, PlanRepresentation> = BTreeMap::new();
     let mut included_order: Vec<String> = Vec::new();
 
-    while let Some(Reverse((_, depth, _, id))) = heap.pop() {
+    // Reserve compact representations for functions on shortest entry->sink
+    // paths before expanding any large digest bodies.
+    for id in focus.reserved_path_app_nodes(&nodes_by_id) {
         let Some(node) = nodes_by_id.get(id.as_str()) else {
             continue;
         };
         let Some(representation) =
-            select_representation_for_allowance(graph, node, bodies, remaining, tokenizer)
+            compact_representation_for_allowance(graph, node, bodies, remaining, tokenizer)
         else {
             continue;
         };
@@ -1217,7 +1734,43 @@ fn make_slice_step(
         }
         remaining -= cost;
         selected.insert(id.clone(), representation);
-        included_order.push(id.clone());
+        included_order.push(id);
+    }
+
+    while let Some(Reverse((_, depth, _, id))) = heap.pop() {
+        let Some(node) = nodes_by_id.get(id.as_str()) else {
+            continue;
+        };
+        if let Some(existing) = selected.get(&id).cloned() {
+            if existing.representation == "stub" {
+                let existing_cost =
+                    representation_node_cost(graph, node, bodies, &existing, tokenizer);
+                let allowance = remaining.saturating_add(existing_cost);
+                if let Some(upgraded) =
+                    select_representation_for_allowance(graph, node, bodies, allowance, tokenizer)
+                {
+                    let upgraded_cost =
+                        representation_node_cost(graph, node, bodies, &upgraded, tokenizer);
+                    if upgraded_cost > existing_cost && upgraded_cost - existing_cost <= remaining {
+                        remaining -= upgraded_cost - existing_cost;
+                        selected.insert(id.clone(), upgraded);
+                    }
+                }
+            }
+        } else {
+            let Some(representation) =
+                select_representation_for_allowance(graph, node, bodies, remaining, tokenizer)
+            else {
+                continue;
+            };
+            let cost = representation_node_cost(graph, node, bodies, &representation, tokenizer);
+            if cost > remaining {
+                continue;
+            }
+            remaining -= cost;
+            selected.insert(id.clone(), representation);
+            included_order.push(id.clone());
+        }
         for neighbor in slice_neighbors(&forward, &backward, &id, direction) {
             if queued.insert(neighbor.clone()) {
                 if let Some(next_node) = nodes_by_id.get(neighbor.as_str()) {
@@ -1232,10 +1785,27 @@ fn make_slice_step(
         }
     }
 
-    fit_slice_step_to_budget(graph, bodies, selected, included_order, budget, tokenizer)
+    fit_slice_step_to_budget(
+        graph,
+        bodies,
+        selected,
+        included_order,
+        focus,
+        budget,
+        tokenizer,
+    )
 }
 
 fn assemble_slice_step(graph: &Graph, selected: &BTreeMap<String, PlanRepresentation>) -> PlanStep {
+    assemble_slice_step_with_reserved(graph, selected, &[], None)
+}
+
+fn assemble_slice_step_with_reserved(
+    graph: &Graph,
+    selected: &BTreeMap<String, PlanRepresentation>,
+    reserved_edges: &[PlanEdge],
+    focus: Option<&FocusAnalysis>,
+) -> PlanStep {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
         .iter()
@@ -1284,10 +1854,24 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeMap<String, PlanRepresenta
                     .get(edge.to_id.as_str())
                     .is_some_and(|node| node.kind == "function" && node.noise == "app");
             if endpoints_are_app_functions {
-                stub_edges.insert(PlanEdge::from_graph(edge));
+                let plan_edge = PlanEdge::from_graph(edge);
+                if !included_edges.contains(&plan_edge) {
+                    stub_edges.insert(plan_edge);
+                }
             }
         }
     }
+    for edge in reserved_edges {
+        included_edges.insert(edge.clone());
+        if let Some(target) = nodes_by_id.get(edge.to_id.as_str()) {
+            if target.kind == "import" {
+                referenced_imports.insert(target.id.clone());
+            } else if target.kind == "string" {
+                referenced_strings.insert(target.id.clone());
+            }
+        }
+    }
+    stub_edges.retain(|edge| !included_edges.contains(edge));
 
     let entrypoint_ids = selected_nodes
         .iter()
@@ -1300,6 +1884,10 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeMap<String, PlanRepresenta
         .map(|node| node.id.clone())
         .collect();
     let key_string_ids = referenced_strings.into_iter().collect();
+    let edges: Vec<PlanEdge> = included_edges.into_iter().collect();
+    let sink_section_lines = focus
+        .map(|focus| focus.sink_section_lines(&included_edge_keys(&edges)))
+        .unwrap_or_default();
 
     PlanStep {
         step_id: "001".to_string(),
@@ -1313,10 +1901,11 @@ fn assemble_slice_step(graph: &Graph, selected: &BTreeMap<String, PlanRepresenta
         export_ids,
         import_groups: import_groups(graph, Some(&referenced_imports)),
         key_string_ids,
-        edges: included_edges.into_iter().collect(),
+        edges,
         edge_stubs: stub_edges.into_iter().collect(),
         top_edges: Vec::new(),
         hub_node_ids: Vec::new(),
+        sink_section_lines,
     }
 }
 
@@ -1324,9 +1913,11 @@ fn estimate_selected(
     graph: &Graph,
     bodies: &BTreeMap<String, BodyRecord>,
     selected: &BTreeMap<String, PlanRepresentation>,
+    reserved_edges: &[PlanEdge],
+    focus: Option<&FocusAnalysis>,
     tokenizer: &dyn Tokenizer,
 ) -> usize {
-    let step = assemble_slice_step(graph, selected);
+    let step = assemble_slice_step_with_reserved(graph, selected, reserved_edges, focus);
     estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer)
 }
 
@@ -1335,12 +1926,26 @@ fn fit_slice_step_to_budget(
     bodies: &BTreeMap<String, BodyRecord>,
     mut selected: BTreeMap<String, PlanRepresentation>,
     mut included_order: Vec<String>,
+    focus: &FocusAnalysis,
     budget: usize,
     tokenizer: &dyn Tokenizer,
 ) -> PlanStep {
+    let reserved_edges: Vec<PlanEdge> = focus
+        .reserved_path_edges
+        .iter()
+        .map(PlanEdge::from_graph)
+        .collect();
+    let focus_for_estimate = focus.active.then_some(focus);
     // First shrink digest excerpts or drop nodes until the step fits.
     loop {
-        let estimate = estimate_selected(graph, bodies, &selected, tokenizer);
+        let estimate = estimate_selected(
+            graph,
+            bodies,
+            &selected,
+            &reserved_edges,
+            focus_for_estimate,
+            tokenizer,
+        );
         if estimate <= budget {
             break;
         }
@@ -1359,7 +1964,14 @@ fn fit_slice_step_to_budget(
             let mut zero = rep.clone();
             zero.excerpt_lines = Some(0);
             let saved = selected.insert(id.clone(), zero);
-            let at_zero = estimate_selected(graph, bodies, &selected, tokenizer);
+            let at_zero = estimate_selected(
+                graph,
+                bodies,
+                &selected,
+                &reserved_edges,
+                focus_for_estimate,
+                tokenizer,
+            );
             if at_zero > budget {
                 // Keep excerpt at zero and let the outer loop remove/trim more.
                 adjusted = true;
@@ -1372,7 +1984,15 @@ fn fit_slice_step_to_budget(
                 let mut trial = saved.clone().expect("representation exists");
                 trial.excerpt_lines = Some(mid);
                 selected.insert(id.clone(), trial);
-                if estimate_selected(graph, bodies, &selected, tokenizer) <= budget {
+                if estimate_selected(
+                    graph,
+                    bodies,
+                    &selected,
+                    &reserved_edges,
+                    focus_for_estimate,
+                    tokenizer,
+                ) <= budget
+                {
                     low = mid;
                 } else {
                     high = mid - 1;
@@ -1418,7 +2038,15 @@ fn fit_slice_step_to_budget(
                 let mut trial = rep.clone();
                 trial.excerpt_lines = Some(mid);
                 selected.insert(id.clone(), trial);
-                if estimate_selected(graph, bodies, &selected, tokenizer) <= budget {
+                if estimate_selected(
+                    graph,
+                    bodies,
+                    &selected,
+                    &reserved_edges,
+                    focus_for_estimate,
+                    tokenizer,
+                ) <= budget
+                {
                     low = mid;
                 } else {
                     high = mid - 1;
@@ -1436,7 +2064,7 @@ fn fit_slice_step_to_budget(
         }
     }
 
-    assemble_slice_step(graph, &selected)
+    assemble_slice_step_with_reserved(graph, &selected, &reserved_edges, focus_for_estimate)
 }
 
 fn skeleton_key_strings(graph: &Graph) -> Vec<String> {
@@ -1493,6 +2121,16 @@ fn skeleton_top_edges(graph: &Graph) -> Vec<PlanEdge> {
     edges.into_iter().map(PlanEdge::from_graph).collect()
 }
 
+fn refresh_sink_section_lines(step: &mut PlanStep, focus: &FocusAnalysis) {
+    if !focus.active {
+        step.sink_section_lines.clear();
+        return;
+    }
+    let mut keys = included_edge_keys(&step.edges);
+    keys.extend(included_edge_keys(&step.top_edges));
+    step.sink_section_lines = focus.sink_section_lines(&keys);
+}
+
 fn make_skeleton_step(
     graph: &Graph,
     bodies: &BTreeMap<String, BodyRecord>,
@@ -1500,6 +2138,11 @@ fn make_skeleton_step(
     budget: usize,
     tokenizer: &dyn Tokenizer,
 ) -> PlanStep {
+    let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
     let mut hubs: Vec<&GraphNode> = graph
         .nodes
         .iter()
@@ -1513,6 +2156,11 @@ fn make_skeleton_step(
             .then_with(|| a.id.cmp(&b.id))
     });
 
+    let reserved_edges: BTreeSet<PlanEdge> = focus
+        .reserved_path_edges
+        .iter()
+        .map(PlanEdge::from_graph)
+        .collect();
     let mut step = PlanStep {
         step_id: "001".to_string(),
         title: "Skeleton".to_string(),
@@ -1525,11 +2173,32 @@ fn make_skeleton_step(
         export_ids: app_exports(graph),
         import_groups: import_groups(graph, None),
         key_string_ids: skeleton_key_strings(graph),
-        edges: Vec::new(),
+        edges: reserved_edges.iter().cloned().collect(),
         edge_stubs: Vec::new(),
         top_edges: skeleton_top_edges(graph),
         hub_node_ids: Vec::new(),
+        sink_section_lines: Vec::new(),
     };
+    refresh_sink_section_lines(&mut step, focus);
+
+    // Reserve compact representations for functions on shortest entry->sink
+    // paths before trimming fixed sections or expanding large digest bodies.
+    let mut selected_index: BTreeMap<String, usize> = BTreeMap::new();
+    for id in focus.reserved_path_app_nodes(&nodes_by_id) {
+        let Some(node) = nodes_by_id.get(id.as_str()) else {
+            continue;
+        };
+        let Some(representation) =
+            compact_representation_for_allowance(graph, node, bodies, budget, tokenizer)
+        else {
+            continue;
+        };
+        let idx = step.node_ids.len();
+        step.node_ids.push(id.clone());
+        step.hub_node_ids.push(id.clone());
+        step.representations.push(representation);
+        selected_index.insert(id, idx);
+    }
 
     let reserve_for_hubs = budget / 4;
     let fixed_limit = budget
@@ -1547,6 +2216,25 @@ fn make_skeleton_step(
     let fixed_estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
     let mut remaining = budget.saturating_sub(fixed_estimate);
     for hub in hubs {
+        if let Some(&idx) = selected_index.get(&hub.id) {
+            let current = step.representations[idx].clone();
+            if current.representation == "stub" {
+                let existing_cost =
+                    representation_node_cost(graph, hub, bodies, &current, tokenizer);
+                let allowance = remaining.saturating_add(existing_cost);
+                if let Some(upgraded) =
+                    select_representation_for_allowance(graph, hub, bodies, allowance, tokenizer)
+                {
+                    let upgraded_cost =
+                        representation_node_cost(graph, hub, bodies, &upgraded, tokenizer);
+                    if upgraded_cost > existing_cost && upgraded_cost - existing_cost <= remaining {
+                        remaining -= upgraded_cost - existing_cost;
+                        step.representations[idx] = upgraded;
+                    }
+                }
+            }
+            continue;
+        }
         let Some(representation) =
             select_representation_for_allowance(graph, hub, bodies, remaining, tokenizer)
         else {
@@ -1557,18 +2245,15 @@ fn make_skeleton_step(
             continue;
         }
         remaining -= cost;
+        let idx = step.node_ids.len();
         step.hub_node_ids.push(hub.id.clone());
         step.node_ids.push(hub.id.clone());
         step.representations.push(representation);
+        selected_index.insert(hub.id.clone(), idx);
     }
 
     if focus.active {
-        let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
-            .nodes
-            .iter()
-            .map(|node| (node.id.as_str(), node))
-            .collect();
-        let mut focus_edges = BTreeSet::new();
+        let mut focus_edges: BTreeSet<PlanEdge> = reserved_edges.clone();
         for id in &step.node_ids {
             for edge in focus.preserved_sink_edges_from(graph, &nodes_by_id, id) {
                 focus_edges.insert(PlanEdge::from_graph(&edge));
@@ -1576,6 +2261,7 @@ fn make_skeleton_step(
         }
         step.edges = focus_edges.into_iter().collect();
     }
+    refresh_sink_section_lines(&mut step, focus);
 
     let mut estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
     while estimate > budget {
@@ -1604,7 +2290,8 @@ fn make_skeleton_step(
             if let Some(popped_id) = step.hub_node_ids.pop() {
                 step.node_ids.pop();
                 step.representations.pop();
-                step.edges.retain(|edge| edge.from_id != popped_id);
+                step.edges
+                    .retain(|edge| edge.from_id != popped_id || reserved_edges.contains(edge));
                 changed = true;
             }
         }
@@ -1614,15 +2301,27 @@ fn make_skeleton_step(
         if !changed && pop_last_import(&mut step, Some(&focus.matched_sinks)) {
             changed = true;
         }
-        if !changed && step.edges.pop().is_some() {
-            changed = true;
+        if !changed {
+            if let Some(position) = step
+                .edges
+                .iter()
+                .rposition(|edge| !reserved_edges.contains(edge))
+            {
+                step.edges.remove(position);
+                changed = true;
+            }
         }
         if !changed && pop_last_import(&mut step, None) {
+            changed = true;
+        }
+        if !changed && !step.edges.is_empty() {
+            step.edges.pop();
             changed = true;
         }
         if !changed {
             break;
         }
+        refresh_sink_section_lines(&mut step, focus);
         estimate = estimate_plan_step_with_bodies(graph, bodies, &step, tokenizer);
     }
     step
@@ -2023,6 +2722,11 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
         .count();
     let matching_sink_xrefs_omitted =
         matching_sink_xrefs_total.saturating_sub(matching_sink_xrefs_included);
+    let sink_records = if focus.active {
+        focus.sink_records(&included_edges)
+    } else {
+        Vec::new()
+    };
 
     plan.pruning = PruningAccounting {
         total_app_functions,
@@ -2039,7 +2743,19 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
         matching_sink_xrefs_total,
         matching_sink_xrefs_included,
         matching_sink_xrefs_omitted,
+        sink_records,
     };
+    if plan.steps.len() == 1 {
+        plan.steps[0].sink_section_lines = if focus.active {
+            focus
+                .sink_records(&included_edges)
+                .iter()
+                .map(sink_record_line)
+                .collect()
+        } else {
+            Vec::new()
+        };
+    }
 }
 
 fn build_map_reduce_plan(
@@ -2233,6 +2949,7 @@ fn build_map_reduce_plan(
         edge_stubs: Vec::new(),
         top_edges: Vec::new(),
         hub_node_ids: Vec::new(),
+        sink_section_lines: Vec::new(),
     };
     trim_reduce_step_to_budget(
         graph,
@@ -2378,6 +3095,9 @@ fn estimate_plan_step_internal(
     }
     for line in render_edge_lines(graph, &step.top_edges, false) {
         cost += tokenizer.count_tokens(&line);
+    }
+    for line in &step.sink_section_lines {
+        cost += tokenizer.count_tokens(line);
     }
     if !step.leaf_step_ids.is_empty() {
         cost += tokenizer.count_tokens(&reduce_leaf_extra_text(&step.leaf_step_ids));
@@ -2608,8 +3328,11 @@ mod tests {
             !hubs.contains(&"fn:0x1400".to_string()),
             "unrelated higher-degree hub must not beat sink-path functions under tight budget, got {hubs:?}"
         );
-        assert_eq!(focused.steps[0].edges.len(), 1);
-        assert_eq!(focused.steps[0].edges[0].to_id, "imp:execve");
+        assert_eq!(focused.steps[0].edges.len(), 4);
+        assert!(focused.steps[0]
+            .edges
+            .iter()
+            .any(|edge| edge.from_id == "fn:0x1300" && edge.to_id == "imp:execve"));
         assert_eq!(focused.pruning.matched_sinks, vec!["imp:execve"]);
         assert_eq!(focused.pruning.matching_sink_xrefs_total, 1);
         assert_eq!(focused.pruning.matching_sink_xrefs_included, 1);
@@ -2652,7 +3375,277 @@ mod tests {
                 pruning.matching_sink_xrefs_included + pruning.matching_sink_xrefs_omitted,
                 pruning.matching_sink_xrefs_total
             );
+            assert_eq!(
+                pruning
+                    .sink_records
+                    .iter()
+                    .map(|record| record.total_xrefs)
+                    .sum::<usize>(),
+                pruning.matching_sink_xrefs_total
+            );
+            assert_eq!(
+                pruning
+                    .sink_records
+                    .iter()
+                    .map(|record| record.included_xrefs)
+                    .sum::<usize>(),
+                pruning.matching_sink_xrefs_included
+            );
+            assert_eq!(
+                pruning
+                    .sink_records
+                    .iter()
+                    .map(|record| record.omitted_xrefs)
+                    .sum::<usize>(),
+                pruning.matching_sink_xrefs_omitted
+            );
+            for record in &pruning.sink_records {
+                assert_eq!(
+                    record.included_xrefs + record.omitted_xrefs,
+                    record.total_xrefs
+                );
+                assert_eq!(record.alternate_dag_paths_kind, "condensation_dag");
+                assert!(record.alternate_dag_paths <= record.alternate_dag_paths_cap);
+            }
         }
+    }
+
+    #[test]
+    fn sink_budget_reservation_beats_huge_digest_body() {
+        let meta = BTreeMap::from([
+            ("binary_sha256".to_string(), "reserve123".to_string()),
+            ("binary_name".to_string(), "reserve".to_string()),
+            ("zword_version".to_string(), "0.2.6".to_string()),
+        ]);
+        let rows = vec![
+            node("fn:0x1000", "function", "_start", true),
+            node("fn:0x1100", "function", "main", false),
+            node("fn:0x1200", "function", "caller", false),
+            node("fn:0x1300", "function", "huge", false),
+            node("imp:open", "import", "open", false),
+            node("imp:printf", "import", "printf", false),
+        ];
+        let edges = vec![
+            edge("fn:0x1000", "fn:0x1100", "entry_callback"),
+            edge("fn:0x1100", "fn:0x1200", "call"),
+            edge("fn:0x1200", "imp:open", "call"),
+            edge("fn:0x1300", "imp:printf", "call"),
+        ];
+        let bodies: BTreeMap<String, BodyRecord> = rows
+            .iter()
+            .filter(|row| row.kind == "function")
+            .map(|row| {
+                let text = if row.id == "fn:0x1100" || row.id == "fn:0x1300" {
+                    let mut huge = format!("void {}() {{\n", row.name);
+                    for i in 0..4000 {
+                        huge.push_str(&format!("  x += {i};\n"));
+                    }
+                    huge.push_str("}\n");
+                    huge
+                } else {
+                    format!("void {}() {{}}\n", row.name)
+                };
+                (
+                    row.id.clone(),
+                    BodyRecord {
+                        text,
+                        status: "complete".to_string(),
+                        assumes: Vec::new(),
+                        untrusted: true,
+                    },
+                )
+            })
+            .collect();
+        let graph = graph::analyze(&meta, &rows, &edges, &bodies, &DeterministicTokenizer)
+            .expect("reserve graph analysis");
+        let tokenizer = DeterministicTokenizer;
+        let plan = build_plan_with_options(
+            &graph,
+            &bodies,
+            900,
+            &[],
+            &tokenizer,
+            &PlanOptions {
+                mode: PlanMode::Skeleton,
+                focus_categories: vec!["filesystem".to_string()],
+                ..PlanOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(plan.estimated_tokens <= plan.budget);
+        let open_record = plan
+            .pruning
+            .sink_records
+            .iter()
+            .find(|record| record.sink_id == "imp:open")
+            .expect("open sink record");
+        assert!(open_record.reachable_from_entry);
+        assert_eq!(open_record.included_xrefs, 1);
+        assert_eq!(open_record.omitted_xrefs, 0);
+        assert_eq!(
+            open_record.shortest_path.as_deref(),
+            Some(
+                &[
+                    "fn:0x1000".to_string(),
+                    "fn:0x1100".to_string(),
+                    "fn:0x1200".to_string(),
+                    "imp:open".to_string()
+                ][..]
+            )
+        );
+        assert!(plan.steps[0]
+            .edges
+            .iter()
+            .any(|edge| edge.from_id == "fn:0x1200" && edge.to_id == "imp:open"));
+        assert!(plan.steps[0].node_ids.contains(&"fn:0x1200".to_string()));
+        // The huge body must not crowd out the reserved sink path with a full body.
+        let huge_rep = plan.steps[0]
+            .representations
+            .iter()
+            .find(|rep| rep.id == "fn:0x1300");
+        assert!(huge_rep.is_none_or(|rep| rep.representation != "full"));
+    }
+
+    #[test]
+    fn alternate_dag_paths_handle_cycles_and_saturate_at_cap() {
+        let meta = BTreeMap::from([
+            ("binary_sha256".to_string(), "dag123".to_string()),
+            ("binary_name".to_string(), "dag".to_string()),
+            ("zword_version".to_string(), "0.2.6".to_string()),
+        ]);
+        let mut rows = vec![
+            node("fn:0x1", "function", "entry", true),
+            node("fn:0x3", "function", "cycle_a", false),
+            node("fn:0x4", "function", "cycle_b", false),
+            node("imp:open", "import", "open", false),
+        ];
+        let mut edges = vec![
+            edge("fn:0x3", "fn:0x4", "call"),
+            edge("fn:0x4", "fn:0x3", "call"),
+            edge("fn:0x4", "imp:open", "call"),
+        ];
+        // 11 binary layers before the cyclic SCC: 2^11 = 2048 condensation paths.
+        let mut previous = vec!["fn:0x1".to_string()];
+        for layer in 0..11u64 {
+            let left = format!("fn:0x{:x}", 0x100 + layer * 2);
+            let right = format!("fn:0x{:x}", 0x101 + layer * 2);
+            rows.push(node(&left, "function", &format!("l{layer}a"), false));
+            rows.push(node(&right, "function", &format!("l{layer}b"), false));
+            for prev in &previous {
+                edges.push(edge(prev, &left, "call"));
+                edges.push(edge(prev, &right, "call"));
+            }
+            previous = vec![left, right];
+        }
+        for prev in &previous {
+            edges.push(edge(prev, "fn:0x3", "call"));
+        }
+        let bodies: BTreeMap<String, BodyRecord> = rows
+            .iter()
+            .filter(|row| row.kind == "function")
+            .map(|row| {
+                (
+                    row.id.clone(),
+                    BodyRecord {
+                        text: format!("void {}() {{}}\n", row.name),
+                        status: "complete".to_string(),
+                        assumes: Vec::new(),
+                        untrusted: true,
+                    },
+                )
+            })
+            .collect();
+        let graph = graph::analyze(&meta, &rows, &edges, &bodies, &DeterministicTokenizer)
+            .expect("dag graph analysis");
+        let cycle_scc = graph
+            .sccs
+            .iter()
+            .find(|scc| scc.members.contains(&"fn:0x3".to_string()))
+            .expect("cycle scc");
+        assert!(cycle_scc.cyclic);
+        assert_eq!(cycle_scc.members.len(), 2);
+        let plan = build_plan_with_options(
+            &graph,
+            &bodies,
+            1200,
+            &[],
+            &DeterministicTokenizer,
+            &PlanOptions {
+                mode: PlanMode::Skeleton,
+                focus_categories: vec!["filesystem".to_string()],
+                ..PlanOptions::default()
+            },
+        )
+        .unwrap();
+        let record = plan
+            .pruning
+            .sink_records
+            .iter()
+            .find(|record| record.sink_id == "imp:open")
+            .expect("open sink record");
+        assert_eq!(record.alternate_dag_paths_kind, "condensation_dag");
+        assert_eq!(record.alternate_dag_paths, 1000);
+        assert!(record.alternate_dag_paths_saturated);
+        assert!(record.reachable_from_entry);
+    }
+
+    #[test]
+    fn unreachable_sink_is_reported_with_xref_count() {
+        let meta = BTreeMap::from([
+            ("binary_sha256".to_string(), "unreach123".to_string()),
+            ("binary_name".to_string(), "unreach".to_string()),
+            ("zword_version".to_string(), "0.2.6".to_string()),
+        ]);
+        let rows = vec![
+            node("fn:0x1000", "function", "entry", true),
+            node("fn:0x2000", "function", "orphan", false),
+            node("imp:open", "import", "open", false),
+        ];
+        let edges = vec![edge("fn:0x2000", "imp:open", "call")];
+        let bodies: BTreeMap<String, BodyRecord> = rows
+            .iter()
+            .filter(|row| row.kind == "function")
+            .map(|row| {
+                (
+                    row.id.clone(),
+                    BodyRecord {
+                        text: format!("void {}() {{}}\n", row.name),
+                        status: "complete".to_string(),
+                        assumes: Vec::new(),
+                        untrusted: true,
+                    },
+                )
+            })
+            .collect();
+        let graph = graph::analyze(&meta, &rows, &edges, &bodies, &DeterministicTokenizer)
+            .expect("unreachable graph analysis");
+        let plan = build_plan_with_options(
+            &graph,
+            &bodies,
+            600,
+            &[],
+            &DeterministicTokenizer,
+            &PlanOptions {
+                mode: PlanMode::Skeleton,
+                focus_categories: vec!["filesystem".to_string()],
+                ..PlanOptions::default()
+            },
+        )
+        .unwrap();
+        let record = plan
+            .pruning
+            .sink_records
+            .iter()
+            .find(|record| record.sink_id == "imp:open")
+            .expect("open sink record");
+        assert!(!record.reachable_from_entry);
+        assert!(record.shortest_path.is_none());
+        assert_eq!(record.total_xrefs, 1);
+        assert!(plan.steps[0]
+            .sink_section_lines
+            .iter()
+            .any(|line| line.contains("unreachable_from_entry (xrefs: 1)")));
+        assert_eq!(plan.pruning.matching_sink_xrefs_total, 1);
     }
 
     #[test]

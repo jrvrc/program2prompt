@@ -923,6 +923,7 @@ mod tests {
                 edge_stubs: Vec::new(),
                 top_edges: Vec::new(),
                 hub_node_ids: Vec::new(),
+                sink_section_lines: Vec::new(),
             }],
         }
     }

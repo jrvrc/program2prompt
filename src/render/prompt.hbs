@@ -11,9 +11,19 @@
 - prompt_template: `{{prompt_template_version}}` (`{{prompt_template_sha256}}`)
 - mode: `{{mode}}`
 - token_budget: `{{budget}}`
+{{#if has_reduce_budget}}
+- reduce_budget: `{{reduce_budget}}`
+{{/if}}
 - estimated_tokens: `{{estimated_tokens}}`
 - pruning: {{{pruning_summary}}}
 - step: `{{step_id}}` ({{title}})
+{{#if has_sink_paths}}
+
+## Sink paths (reserved before digest bodies)
+{{#each sink_paths}}
+{{{this}}}
+{{/each}}
+{{/if}}
 {{#if has_deduped_headers}}
 
 ## Decompiler header (deduplicated)

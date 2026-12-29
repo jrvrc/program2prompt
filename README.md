@@ -21,8 +21,8 @@ inference step is non-deterministic.
 ## Status (v0.4.0)
 
 - **Current release:** `v0.4.0`.
-- **Prompt template:** version `5`, SHA-256
-  `9009f419d61b0e426ec2848cf0864fa3b1c8d30e044d777be888ae5cfee577fb`.
+- **Prompt template:** version `6`, SHA-256
+  `76f09e82618f17c4b97a5431368e8cc97f1c3c5d4c9bfc670562ae28b1474314`.
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
   and rejects other versions. No static-library signature DB is applied yet
   (`sig_db_sha256` is empty).
@@ -303,12 +303,14 @@ Use repeatable `--focus-category <cat>` (one of `filesystem`, `io`, `process`,
 `runtime`, `other`) and/or repeatable `--sink <id>` in `slice` or `skeleton`
 mode. The planner computes deterministic shortest-path reachability from
 entrypoints/app callers to matching sink imports/nodes over the
-call/thunk/`entry_callback` graph and allocates full/digest bodies along those
-paths ahead of unrelated hubs. Matching sink edges are preserved subject to
-the token budget (for example, the `/usr/bin/grep` focused skeleton below
-keeps `3` of `61` matching sink xrefs at `--budget 8000` because the large
-`main` digest still consumes most of the budget; reserving sink-edge budget is
-planned for `v0.5.0`).
+call/thunk/`entry_callback` graph, reserves compact budget for one canonical
+entry→sink path per matched sink (and its shortest-path edges) before
+expanding large digest bodies, and allocates compact bodies along those paths
+ahead of unrelated hubs. On `/usr/bin/grep` at `--budget 8000`, the focused
+skeleton below now includes `25` of `61` matching sink xrefs (up from `3` in
+`v0.4.0`) while keeping exact per-sink omitted accounting and explicitly
+reporting sinks with no entry path (for example `imp:_exit`:
+`unreachable_from_entry (xrefs: 2)`).
 
 ```bash
 program2prompt build /usr/bin/grep \
@@ -334,34 +336,69 @@ silent. Real `/usr/bin/grep` focused-skeleton accounting (`--mode skeleton
   "total_app_functions": 293,
   "full": 0,
   "digest": 1,
-  "stub": 0,
-  "omitted": 292,
+  "stub": 8,
+  "omitted": 284,
   "total_edges": 1192,
-  "edges_included": 67,
+  "edges_included": 47,
   "edges_stubbed": 0,
-  "edges_omitted": 1125,
+  "edges_omitted": 1145,
   "focus_category_matches": [
     {"category": "filesystem", "matched_sink_ids": ["imp:open", "..."]}
   ],
   "matched_sinks": ["imp:open", "..."],
   "matching_sink_xrefs_total": 61,
-  "matching_sink_xrefs_included": 3,
-  "matching_sink_xrefs_omitted": 58
+  "matching_sink_xrefs_included": 25,
+  "matching_sink_xrefs_omitted": 36,
+  "sink_records": [
+    {
+      "sink_id": "imp:_exit",
+      "total_xrefs": 2,
+      "included_xrefs": 0,
+      "omitted_xrefs": 2,
+      "reachable_from_entry": false,
+      "alternate_dag_paths": 0,
+      "alternate_dag_paths_saturated": false,
+      "alternate_dag_paths_kind": "condensation_dag",
+      "alternate_dag_paths_cap": 1000
+    },
+    {
+      "sink_id": "imp:abort",
+      "total_xrefs": 19,
+      "included_xrefs": 1,
+      "omitted_xrefs": 18,
+      "reachable_from_entry": true,
+      "shortest_path": ["fn:0x7410", "fn:0x5120", "imp:abort"],
+      "alternate_dag_paths": 48,
+      "alternate_dag_paths_saturated": false,
+      "alternate_dag_paths_kind": "condensation_dag",
+      "alternate_dag_paths_cap": 1000
+    }
+  ]
 }
 ```
 
 The accounting invariants are exact (`sink_xrefs` corresponds to the
-`matching_sink_xrefs_*` fields):
+`matching_sink_xrefs_*` fields, and `sink_records` reconciles per sink):
 
 - `full + digest + stub + omitted == total_app_functions`
-  (`0 + 1 + 0 + 292 == 293`)
+  (`0 + 1 + 8 + 284 == 293`)
 - `edges_included + edges_stubbed + edges_omitted == total_edges`
-  (`67 + 0 + 1125 == 1192`)
+  (`47 + 0 + 1145 == 1192`)
 - `matching_sink_xrefs_included + matching_sink_xrefs_omitted == matching_sink_xrefs_total`
-  (`3 + 58 == 61`)
+  (`25 + 36 == 61`)
+- For every `sink_records` entry:
+  `included_xrefs + omitted_xrefs == total_xrefs`, and the per-sink sums equal
+  the global `matching_sink_xrefs_*` counts. `alternate_dag_paths` is a capped
+  saturating count (cap `1000`, `alternate_dag_paths_saturated: true` at the
+  cap) computed by DP on the Tarjan SCC condensation DAG, not an enumeration
+  of cyclic simple paths.
 
 The rendered prompt header includes a concise one-line `- pruning:` summary
-with the same counts and focus totals. For the `/usr/bin/grep` backward
+with the same counts and focus totals, plus a compact `## Sink paths
+(reserved before digest bodies)` section listing each matched sink's shortest
+entry path, exact `included`/`omitted`/`total` xrefs, capped
+`alternate_dag_paths (condensation_dag, cap=1000)`, or
+`unreachable_from_entry (xrefs: N)`. For the `/usr/bin/grep` backward
 `imp:getopt_long` slice in Workflow 2, `plan.json` records `resolved_seeds:
 ["fn:0x5120"]`, `estimated_tokens: 7988 / 8000`, and
 `full=0 digest=1 stub=0 omitted=292 total_app_functions=293`,
@@ -643,7 +680,12 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   `pruning` records app-function representation counts (`full`, `digest`,
   `stub`, `omitted`, `total_app_functions`), edge counts (`edges_included`,
   `edges_stubbed`, `edges_omitted`, `total_edges`),
-  `focus_category_matches`, `matched_sinks`, and matching sink xref counts.
+  `focus_category_matches`, `matched_sinks`, matching sink xref counts, and
+  per-sink `sink_records` (`sink_id`, `total_xrefs`, `included_xrefs`,
+  `omitted_xrefs`, `reachable_from_entry`, optional `shortest_path`, capped
+  `alternate_dag_paths` with `alternate_dag_paths_saturated`,
+  `alternate_dag_paths_kind: "condensation_dag"`, and
+  `alternate_dag_paths_cap`).
   Each step records `step_id`, `title`, `node_ids`, `representations` (`full`,
   `digest` with `excerpt_lines`, or `stub`), `estimated_tokens`, `depends_on`,
   `leaf_step_ids` (map-reduce reduce step), `entrypoint_ids`, `export_ids`,
@@ -653,14 +695,15 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
   Markdown rendered from the plan and pinned prompt template. Headers record
   binary hash/name, `zword` version, signature-db hash, tokenizer name/version,
   prompt-template version/SHA-256, mode, token budget, estimated tokens, a
-  concise `- pruning:` accounting line, and step ID/title.
+  concise `- pruning:` accounting line, optional `## Sink paths` records before
+  function bodies, and step ID/title.
 - **`pack-reduce` output** — the rendered reduce prompt with every
   `<leaf_summary step_id="...">` slot replaced in canonical order by an escaped
   `<untrusted_text kind="leaf_summary" id="...">` fence containing the
   canonical summary JSON, plus an optional `## pack-reduce citation warnings`
   section when `--allow-missing-citations` is used.
 
-The prompt template is versioned (`5` in v0.4.0), and its SHA-256 is recorded
+The prompt template is versioned (`6` in v0.5.0), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes
 `tokenizer`, `tokenizer_version`, `prompt_template_version`, and
 `prompt_template_sha256` alongside extraction metadata.
@@ -722,7 +765,9 @@ cargo build --offline
 - `cargo test` covers deterministic double-run hashing, `--jobs` equivalence,
   SCC cycle collapse, digest truncation/fencing with adversarial fixtures,
   entrypoint callback resolution, sink/string seeds and directional slices,
-  focus-category prioritization, exact pruning-accounting reconciliation,
+  focus-category prioritization, per-sink shortest-path budget reservation,
+  condensation-DAG alternate path counting with saturation, unreachable sink
+  reporting, exact pruning-accounting reconciliation,
   map-reduce DAG acyclicity/budget checks, graph/plan `diff` output,
   `pack-reduce` schema/citation/fencing/budget validation and determinism,
   tokenizer metadata consistency, and citation-check reports.

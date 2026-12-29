@@ -374,7 +374,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
     let plan: Plan =
         serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan.mode, "map-reduce");
-    assert_eq!(plan.tool.prompt_template_version, "5");
+    assert_eq!(plan.tool.prompt_template_version, "6");
     assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
     assert!(plan.steps.len() > 2);
     assert_eq!(plan.steps.last().unwrap().step_id, "reduce");
@@ -407,7 +407,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
             "{file_name} actual {actual_tokens} > budget {}",
             plan.budget
         );
-        assert!(prompt.contains("prompt_template: `5`"));
+        assert!(prompt.contains("prompt_template: `6`"));
         assert!(prompt.contains(&plan.tool.prompt_template_sha256));
     }
     assert_acyclic_steps(&plan);
@@ -1195,7 +1195,7 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
 
     let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("zword_version: `0.2.6`"));
-    assert!(prompt.contains("prompt_template: `5`"));
+    assert!(prompt.contains("prompt_template: `6`"));
     assert!(prompt.contains("[status: partial]"));
     assert!(!prompt.contains("[partial]"));
     assert!(!prompt.contains("[status: partial] [partial]"));
@@ -1384,6 +1384,25 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     assert_eq!(focused.pruning.matching_sink_xrefs_total, 1);
     assert_eq!(focused.pruning.matching_sink_xrefs_included, 1);
     assert_eq!(focused.pruning.matching_sink_xrefs_omitted, 0);
+    assert_eq!(focused.pruning.sink_records.len(), 1);
+    let sink_record = &focused.pruning.sink_records[0];
+    assert_eq!(sink_record.sink_id, "imp:execve");
+    assert_eq!(sink_record.included_xrefs, 1);
+    assert_eq!(sink_record.omitted_xrefs, 0);
+    assert!(sink_record.reachable_from_entry);
+    assert_eq!(
+        sink_record.shortest_path.as_deref(),
+        Some(
+            &[
+                "fn:0x1000".to_string(),
+                "fn:0x1100".to_string(),
+                "fn:0x1200".to_string(),
+                "fn:0x1300".to_string(),
+                "imp:execve".to_string()
+            ][..]
+        )
+    );
+    assert_eq!(sink_record.alternate_dag_paths_kind, "condensation_dag");
     assert!(focused.steps[0]
         .edges
         .iter()
@@ -1406,11 +1425,15 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     }
 
     let prompt = fs::read_to_string(focused_out.join("prompt-001.md")).unwrap();
-    assert!(prompt.contains("prompt_template: `5`"));
+    assert!(prompt.contains("prompt_template: `6`"));
     assert!(prompt.contains(&format!(
         "- pruning: {}; focus categories=1 requested_sinks=0 matched_sinks=1",
         focused.pruning.summary_line()
     )));
+    assert!(prompt.contains("## Sink paths (reserved before digest bodies)"));
+    assert!(prompt.contains(
+        "- `imp:execve`: shortest_path=`fn:0x1000` -> `fn:0x1100` -> `fn:0x1200` -> `fn:0x1300` -> `imp:execve`"
+    ));
     assert!(prompt.contains("## Edges"));
     assert!(prompt.contains("- `fn:0x1300` -> `imp:execve` (call)"));
 
@@ -1454,6 +1477,54 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     );
     assert!(!unknown_sink.status.success());
     assert!(String::from_utf8_lossy(&unknown_sink.stderr).contains("unknown sink node"));
+}
+
+#[test]
+fn unreachable_focus_sink_renders_explicit_warning() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-unreachable-sink-binary");
+    let fixture_path = temp.path().join("unreachable.json");
+    fs::write(
+        &fixture_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": 1,
+            "zword_version": "synthetic-unreachable",
+            "functions": [
+                {"id": "fn:0x1000", "name": "entry", "address": 4096, "entry": true, "body": "void entry(void) {}\n"},
+                {"id": "fn:0x2000", "name": "orphan", "address": 8192, "body": "void orphan(void) { open(); }\n"}
+            ],
+            "imports": [{"id": "imp:open", "name": "open"}],
+            "edges": [{"from": "fn:0x2000", "to": "imp:open", "kind": "call"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out = temp.path().join("out");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture_path,
+        600,
+        &["--mode", "skeleton", "--focus-category", "filesystem"],
+        &out,
+    );
+    assert_success(&output);
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    let record = plan
+        .pruning
+        .sink_records
+        .iter()
+        .find(|record| record.sink_id == "imp:open")
+        .expect("open sink record");
+    assert!(!record.reachable_from_entry);
+    assert_eq!(record.total_xrefs, 1);
+    assert_eq!(
+        record.included_xrefs + record.omitted_xrefs,
+        record.total_xrefs
+    );
+    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains("unreachable_from_entry (xrefs: 1)"));
+    assert!(prompt.contains("## Sink paths"));
 }
 
 #[test]
