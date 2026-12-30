@@ -2,7 +2,7 @@
 name: program2prompt
 description: Deterministic binary-to-prompt compiler powered by zword. Use when analyzing or triaging compiled binaries (especially stripped x86-64 Linux ELF executables), generating token-budgeted LLM prompts (code, compact spec, or hybrid style) from canonical call/xref graphs, recovering zword-truncated long strings, scanning read-only bytes for published-standard constants, tracing callers to sensitive imports/strings/globals, reserving per-sink shortest paths, diffing graph.json or plan.json artifacts, packing map-reduce leaf summaries with separate reduce budgets, applying user-supplied library signature sets, or verifying cited binary node IDs (fn:0x..., imp:..., str:0x..., glb:0x...) with check-citations.
 license: Apache-2.0
-compatibility: Requires the program2prompt CLI (v0.6.0) and pinned zword 0.2.6 for real binary extraction; --fixture allows offline use without zword. Tokenizers cl100k and o200k use embedded BPE tables and need no runtime downloads. Verified on x86-64 Linux ELF binaries only; optional --sig-db uses zword libsig set files and never bundles signature sets.
+compatibility: Requires the program2prompt CLI (v0.6.1) and pinned zword 0.2.6 for real binary extraction; --fixture allows offline use without zword. Tokenizers cl100k and o200k use embedded BPE tables and need no runtime downloads. Verified on x86-64 Linux ELF binaries only; optional --sig-db uses zword libsig set files and never bundles signature sets.
 ---
 
 # program2prompt
@@ -20,7 +20,7 @@ Deterministic pipeline: `extract → graph/SCC → budgeted plan → rendered Ma
 Verify tools and do not guess flags:
 
 ```bash
-program2prompt --version   # expected: program2prompt 0.6.0
+program2prompt --version   # expected: program2prompt 0.6.1
 zword --version            # expected: zword 0.2.6 for real extraction
 program2prompt --help
 program2prompt <subcommand> --help
@@ -125,9 +125,13 @@ Always inspect `plan.json` and/or the prompt header `- pruning:` line before rea
 - App functions: `full + digest + stub + omitted == total_app_functions`
 - Edges: `edges_included + edges_stubbed + edges_omitted == total_edges`
 - Matching sink xrefs: `matching_sink_xrefs_included + matching_sink_xrefs_omitted == matching_sink_xrefs_total`
-- Per-sink `pruning.sink_records[]`: `included_xrefs + omitted_xrefs == total_xrefs`, with one deterministic `shortest_path`, capped `alternate_dag_paths` (condensation-DAG count, cap 1000, check `alternate_dag_paths_saturated`), or `unreachable_from_entry (xrefs: N)` when no entry path exists. The prompt renders a `## Sink paths` section before bodies.
+- Per-sink `pruning.sink_records[]`: `included_xrefs + omitted_xrefs == total_xrefs`, with one deterministic `shortest_path` and `shortest_path_len`, capped `alternate_dag_paths` (condensation-DAG count, cap 1000, check `alternate_dag_paths_saturated`), and an explicit `path_status`:
+  - `included` -- the deterministic shortest entry->sink path fit inside the reserved budget and is emitted in the prompt.
+  - `budget_starved` -- a static entry->sink path **exists**, but the reserved path did not fit in `--budget`; the record keeps the path length and exact xref/alternate-path evidence. **Never treat `budget_starved` as unreachable.** Advise raising `--budget` or narrowing `--focus-category` / `--sink` instead.
+  - `unreachable_from_entry` -- no direct or callback path exists from any entrypoint (`unreachable_from_entry (xrefs: N)` in the prompt).
+- `pruning.sink_paths_included + sink_paths_budget_starved + sink_paths_unreachable_from_entry == sink_records.len()`. The prompt renders a `## Sink paths` section before bodies and includes these path-state totals in the `- pruning:` header line.
 
-In your final answer, explicitly disclose what was truncated or omitted (`digest`, `stub`, `omitted`, `edges_omitted`, `matching_sink_xrefs_omitted`) and which functions are `[status: partial]`. **Never claim a binary does NOT call or reference something if relevant edges/xrefs were omitted or if calls may be indirect.** Phrase conclusions as bounded by the included slice/budget.
+In your final answer, explicitly disclose what was truncated or omitted (`digest`, `stub`, `omitted`, `edges_omitted`, `matching_sink_xrefs_omitted`, and any `budget_starved` sinks) and which functions are `[status: partial]`. **Never claim a binary does NOT call or reference something if relevant edges/xrefs were omitted or if calls may be indirect, and never describe a `budget_starved` sink as unreachable.** Phrase conclusions as bounded by the included slice/budget.
 
 ## Optional library signatures (`--sig-db`)
 
@@ -152,7 +156,7 @@ program2prompt check-citations --db ./out/program.db --input ./analysis.md
 
 `--input -` reads from stdin. Output is sorted JSON with `valid`, `missing`, and `counts`; the command exits non-zero if any cited ID is missing (and exits `0` if all cited IDs exist or no IDs are found). Fix or remove every ID listed under `missing` before presenting conclusions. Note that `check-citations` verifies ID existence only, not the semantic truth of surrounding prose.
 
-## Known limitations (v0.6.0)
+## Known limitations (v0.6.1)
 
 - Real-binary extraction/planning is verified on **x86-64 Linux ELF** binaries with pinned `zword 0.2.6`; ARM64 ELF, PE, and Mach-O remain unvalidated by repository fixtures or tests.
 - Signature classification is optional and strictly user-supplied (`--sig-db`); no signature sets are bundled. Without `--sig-db` (or in `--fixture` mode, where library flags are `inferred`) classification relies on thunk/CRT heuristics.

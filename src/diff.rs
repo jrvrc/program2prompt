@@ -159,6 +159,13 @@ pub struct RepresentationChange {
     pub digest_string_count_delta: Option<i64>,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct SinkPathStatusChange {
+    pub sink_id: String,
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct PlanDiff {
     pub kind: String,
@@ -169,6 +176,8 @@ pub struct PlanDiff {
     pub added_representations: Vec<RepresentationEntry>,
     pub removed_representations: Vec<RepresentationEntry>,
     pub changed_representations: Vec<RepresentationChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sink_path_status_changes: Vec<SinkPathStatusChange>,
     pub added_edges: Vec<EdgeSummary>,
     pub removed_edges: Vec<EdgeSummary>,
     pub added_edge_stubs: Vec<EdgeSummary>,
@@ -674,6 +683,36 @@ pub fn diff_plans(left: &Plan, right: &Plan) -> PlanDiff {
     removed_representations.sort_by(|a, b| a.id.cmp(&b.id));
     changed_representations.sort_by(|a, b| a.id.cmp(&b.id));
 
+    let left_sink_status: BTreeMap<&str, &str> = left
+        .pruning
+        .sink_records
+        .iter()
+        .map(|record| (record.sink_id.as_str(), record.path_status.as_str()))
+        .collect();
+    let right_sink_status: BTreeMap<&str, &str> = right
+        .pruning
+        .sink_records
+        .iter()
+        .map(|record| (record.sink_id.as_str(), record.path_status.as_str()))
+        .collect();
+    let sink_ids: BTreeSet<&str> = left_sink_status
+        .keys()
+        .chain(right_sink_status.keys())
+        .copied()
+        .collect();
+    let mut sink_path_status_changes = Vec::new();
+    for sink_id in sink_ids {
+        let from = left_sink_status.get(sink_id).copied().unwrap_or("absent");
+        let to = right_sink_status.get(sink_id).copied().unwrap_or("absent");
+        if from != to {
+            sink_path_status_changes.push(SinkPathStatusChange {
+                sink_id: sink_id.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+            });
+        }
+    }
+
     let (left_edges, left_stubs) = plan_edges(left);
     let (right_edges, right_stubs) = plan_edges(right);
     let added_edges: Vec<EdgeSummary> = right_edges.difference(&left_edges).cloned().collect();
@@ -691,6 +730,7 @@ pub fn diff_plans(left: &Plan, right: &Plan) -> PlanDiff {
         && added_representations.is_empty()
         && removed_representations.is_empty()
         && changed_representations.is_empty()
+        && sink_path_status_changes.is_empty()
         && added_edges.is_empty()
         && removed_edges.is_empty()
         && added_edge_stubs.is_empty()
@@ -705,6 +745,7 @@ pub fn diff_plans(left: &Plan, right: &Plan) -> PlanDiff {
         added_representations,
         removed_representations,
         changed_representations,
+        sink_path_status_changes,
         added_edges,
         removed_edges,
         added_edge_stubs,
@@ -929,6 +970,18 @@ fn plan_diff_text(diff: &PlanDiff) -> String {
                     details.join(", ")
                 ));
             }
+        }
+    }
+    if !diff.sink_path_status_changes.is_empty() {
+        lines.push(format!(
+            "sink_path_status_changes ({}):",
+            diff.sink_path_status_changes.len()
+        ));
+        for change in &diff.sink_path_status_changes {
+            lines.push(format!(
+                "  ~ `{}`: {} -> {}",
+                change.sink_id, change.from, change.to
+            ));
         }
     }
     push_edges(&mut lines, "added_edges", &diff.added_edges, '+');

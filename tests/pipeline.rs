@@ -6,7 +6,7 @@ use std::process::{Command, Output, Stdio};
 
 use program2prompt::citations::CitationReport;
 use program2prompt::graph::{Graph, ToolInfo};
-use program2prompt::plan::Plan;
+use program2prompt::plan::{Plan, SinkPathStatus};
 use program2prompt::tokenizer::{DeterministicTokenizer, Tokenizer};
 use program2prompt::util::sha256_hex;
 use tempfile::TempDir;
@@ -19,6 +19,13 @@ fn fixture_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("fixtures")
         .join(name)
+}
+
+fn synthetic_crowding_fixture_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("crowding-synthetic.json")
 }
 
 fn write_input_binary(dir: &Path, content: &str) -> PathBuf {
@@ -1395,7 +1402,7 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     let output = run_build_with_extra_args(
         &input,
         &fixture,
-        560,
+        740,
         &["--mode", "skeleton", "--focus-category", "process"],
         &focused_out,
     );
@@ -1427,6 +1434,8 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     assert_eq!(sink_record.included_xrefs, 1);
     assert_eq!(sink_record.omitted_xrefs, 0);
     assert!(sink_record.reachable_from_entry);
+    assert_eq!(sink_record.path_status, SinkPathStatus::Included);
+    assert_eq!(sink_record.shortest_path_len, Some(4));
     assert_eq!(
         sink_record.shortest_path.as_deref(),
         Some(
@@ -1554,6 +1563,7 @@ fn unreachable_focus_sink_renders_explicit_warning() {
         .find(|record| record.sink_id == "imp:open")
         .expect("open sink record");
     assert!(!record.reachable_from_entry);
+    assert_eq!(record.path_status, SinkPathStatus::UnreachableFromEntry);
     assert_eq!(record.total_xrefs, 1);
     assert_eq!(
         record.included_xrefs + record.omitted_xrefs,
@@ -1562,6 +1572,368 @@ fn unreachable_focus_sink_renders_explicit_warning() {
     let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("unreachable_from_entry (xrefs: 1)"));
     assert!(prompt.contains("## Sink paths"));
+    assert!(
+        prompt.contains("sink_paths included=0 budget_starved=0 unreachable_from_entry=1"),
+        "prompt should summarize per-sink path states: {prompt}"
+    );
+}
+
+fn run_crowding_build(
+    temp: &TempDir,
+    input: &Path,
+    fixture: &Path,
+    budget: usize,
+    tag: &str,
+) -> PathBuf {
+    let out = temp.path().join(format!("{tag}-out"));
+    let store = temp.path().join(format!("{tag}-store"));
+    let output = run_build_with_extra_args(
+        input,
+        fixture,
+        budget,
+        &[
+            "--mode",
+            "skeleton",
+            "--focus-category",
+            "process",
+            "--focus-category",
+            "filesystem",
+            "--store",
+            store.to_str().unwrap(),
+        ],
+        &out,
+    );
+    assert_success(&output);
+    out
+}
+
+fn assert_pruning_invariants(plan: &Plan) {
+    let pruning = &plan.pruning;
+    assert_eq!(
+        pruning.full + pruning.digest + pruning.stub + pruning.omitted,
+        pruning.total_app_functions
+    );
+    assert_eq!(
+        pruning.edges_included + pruning.edges_stubbed + pruning.edges_omitted,
+        pruning.total_edges
+    );
+    assert_eq!(
+        pruning.matching_sink_xrefs_included + pruning.matching_sink_xrefs_omitted,
+        pruning.matching_sink_xrefs_total
+    );
+    assert_eq!(
+        pruning.sink_paths_included
+            + pruning.sink_paths_budget_starved
+            + pruning.sink_paths_unreachable_from_entry,
+        pruning.sink_records.len()
+    );
+    assert_eq!(
+        pruning
+            .sink_records
+            .iter()
+            .filter(|record| record.path_status == SinkPathStatus::Included)
+            .count(),
+        pruning.sink_paths_included
+    );
+    assert_eq!(
+        pruning
+            .sink_records
+            .iter()
+            .filter(|record| record.path_status == SinkPathStatus::BudgetStarved)
+            .count(),
+        pruning.sink_paths_budget_starved
+    );
+    assert_eq!(
+        pruning
+            .sink_records
+            .iter()
+            .filter(|record| record.path_status == SinkPathStatus::UnreachableFromEntry)
+            .count(),
+        pruning.sink_paths_unreachable_from_entry
+    );
+    assert_eq!(
+        pruning
+            .sink_records
+            .iter()
+            .map(|record| record.total_xrefs)
+            .sum::<usize>(),
+        pruning.matching_sink_xrefs_total
+    );
+    assert_eq!(
+        pruning
+            .sink_records
+            .iter()
+            .map(|record| record.included_xrefs)
+            .sum::<usize>(),
+        pruning.matching_sink_xrefs_included
+    );
+    assert_eq!(
+        pruning
+            .sink_records
+            .iter()
+            .map(|record| record.omitted_xrefs)
+            .sum::<usize>(),
+        pruning.matching_sink_xrefs_omitted
+    );
+    for record in &pruning.sink_records {
+        assert_eq!(
+            record.included_xrefs + record.omitted_xrefs,
+            record.total_xrefs
+        );
+        match record.path_status {
+            SinkPathStatus::Included => {
+                assert!(record.reachable_from_entry);
+                assert!(record.shortest_path.is_some());
+                assert!(record.shortest_path_len.unwrap_or(0) > 0);
+            }
+            SinkPathStatus::BudgetStarved => {
+                assert!(record.reachable_from_entry);
+                assert!(record.shortest_path.is_some());
+                assert!(record.shortest_path_len.unwrap_or(0) > 0);
+            }
+            SinkPathStatus::UnreachableFromEntry => {
+                assert!(!record.reachable_from_entry);
+                assert!(record.shortest_path.is_none());
+                assert!(record.shortest_path_len.is_none());
+            }
+        }
+        assert_eq!(record.alternate_dag_paths_kind, "condensation_dag");
+        assert!(record.alternate_dag_paths <= record.alternate_dag_paths_cap);
+        assert_eq!(record.alternate_dag_paths_cap, 1000);
+    }
+}
+
+#[test]
+fn synthetic_crowding_fixture_normal_budget_reserves_all_reachable_sink_paths() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-crowding-binary");
+    let fixture = synthetic_crowding_fixture_path();
+    let out = run_crowding_build(&temp, &input, &fixture, 8000, "crowding-normal");
+
+    let graph: Graph =
+        serde_json::from_str(&fs::read_to_string(out.join("graph.json")).unwrap()).unwrap();
+    let main = graph
+        .nodes
+        .iter()
+        .find(|node| node.id == "fn:0x401100")
+        .expect("giant main node");
+    assert_eq!(main.name, "main");
+    assert!(
+        (14_000..17_000).contains(&main.token_count),
+        "main should be ~15k tokens, got {}",
+        main.token_count
+    );
+    assert!(graph.sccs.iter().any(|scc| {
+        scc.cyclic
+            && scc.members.contains(&"fn:0x403000".to_string())
+            && scc.members.contains(&"fn:0x403100".to_string())
+    }));
+    assert_eq!(
+        graph
+            .nodes
+            .iter()
+            .filter(|node| node.kind == "import")
+            .count(),
+        17
+    );
+
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.mode, "skeleton");
+    assert!(plan.estimated_tokens <= plan.budget);
+    assert_eq!(
+        plan.focus_categories,
+        vec!["filesystem".to_string(), "process".to_string()]
+    );
+    assert_eq!(plan.pruning.matched_sinks.len(), 17);
+    assert_eq!(plan.pruning.sink_records.len(), 17);
+    assert_eq!(plan.pruning.sink_paths_included, 16);
+    assert_eq!(plan.pruning.sink_paths_budget_starved, 0);
+    assert_eq!(plan.pruning.sink_paths_unreachable_from_entry, 1);
+    assert_eq!(plan.pruning.matching_sink_xrefs_total, 61);
+    assert_eq!(plan.pruning.matching_sink_xrefs_included, 16);
+    assert_eq!(plan.pruning.matching_sink_xrefs_omitted, 45);
+    assert!(
+        plan.pruning.matching_sink_xrefs_included >= 16,
+        "must not regress to the v0.4.0 3/61 crowding failure"
+    );
+    assert_pruning_invariants(&plan);
+
+    let unreachable = plan
+        .pruning
+        .sink_records
+        .iter()
+        .find(|record| record.sink_id == "imp:_exit")
+        .expect("_exit sink record");
+    assert_eq!(
+        unreachable.path_status,
+        SinkPathStatus::UnreachableFromEntry
+    );
+    assert!(!unreachable.reachable_from_entry);
+    assert!(unreachable.shortest_path.is_none());
+    assert!(unreachable.shortest_path_len.is_none());
+    assert_eq!(unreachable.total_xrefs, 2);
+    assert_eq!(unreachable.included_xrefs, 0);
+
+    let open = plan
+        .pruning
+        .sink_records
+        .iter()
+        .find(|record| record.sink_id == "imp:open")
+        .expect("open sink record");
+    assert_eq!(open.path_status, SinkPathStatus::Included);
+    assert!(open.reachable_from_entry);
+    assert_eq!(open.total_xrefs, 7);
+    assert_eq!(open.included_xrefs, 1);
+    assert_eq!(open.omitted_xrefs, 6);
+    assert_eq!(open.shortest_path_len, Some(8));
+    assert_eq!(open.alternate_dag_paths_kind, "condensation_dag");
+    assert_eq!(open.alternate_dag_paths, 1000);
+    assert!(open.alternate_dag_paths_saturated);
+    assert_eq!(open.alternate_dag_paths_cap, 1000);
+    let open_path = open.shortest_path.as_ref().expect("open shortest path");
+    for id in open_path.iter().filter(|id| id.starts_with("fn:")) {
+        if id == "fn:0x401000" {
+            continue; // CRT entrypoint is rendered as an edge endpoint, not a body.
+        }
+        assert!(
+            plan.steps[0].node_ids.contains(id),
+            "open path node {id} should be emitted"
+        );
+    }
+
+    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains(
+        "sink_xrefs included=16 omitted=45 total=61; sink_paths included=16 budget_starved=0 unreachable_from_entry=1"
+    ));
+    assert!(prompt.contains("- `imp:_exit`: unreachable_from_entry (xrefs: 2)"));
+    assert!(prompt.contains("- `imp:open`: shortest_path=`fn:0x401000` -> `fn:0x401100`"));
+    assert!(prompt.contains("alternate_dag_paths=1000+ (condensation_dag, cap=1000)"));
+    assert!(!prompt.contains("budget_starved (path exists"));
+}
+
+#[test]
+fn synthetic_crowding_fixture_tight_budget_distinguishes_starved_from_unreachable() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-crowding-tight-binary");
+    let fixture = synthetic_crowding_fixture_path();
+    let out = run_crowding_build(&temp, &input, &fixture, 2500, "crowding-tight");
+
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(out.join("plan.json")).unwrap()).unwrap();
+    assert!(plan.estimated_tokens <= plan.budget);
+    assert_eq!(plan.pruning.sink_paths_included, 15);
+    assert_eq!(plan.pruning.sink_paths_budget_starved, 1);
+    assert_eq!(plan.pruning.sink_paths_unreachable_from_entry, 1);
+    assert_eq!(plan.pruning.matching_sink_xrefs_total, 61);
+    assert_pruning_invariants(&plan);
+
+    let starved = plan
+        .pruning
+        .sink_records
+        .iter()
+        .find(|record| record.path_status == SinkPathStatus::BudgetStarved)
+        .expect("one reachable sink should be budget_starved");
+    assert_eq!(starved.sink_id, "imp:open");
+    assert!(starved.reachable_from_entry);
+    assert!(starved.shortest_path.is_some());
+    assert_eq!(starved.shortest_path_len, Some(8));
+    assert_eq!(starved.total_xrefs, 7);
+    assert_eq!(starved.included_xrefs + starved.omitted_xrefs, 7);
+    assert_eq!(starved.alternate_dag_paths, 1000);
+    assert!(starved.alternate_dag_paths_saturated);
+
+    let unreachable = plan
+        .pruning
+        .sink_records
+        .iter()
+        .find(|record| record.sink_id == "imp:_exit")
+        .expect("_exit sink record");
+    assert_eq!(
+        unreachable.path_status,
+        SinkPathStatus::UnreachableFromEntry
+    );
+    assert!(!unreachable.reachable_from_entry);
+    assert!(unreachable.shortest_path.is_none());
+    assert_eq!(unreachable.total_xrefs, 2);
+    for record in &plan.pruning.sink_records {
+        if record.path_status == SinkPathStatus::BudgetStarved {
+            assert!(
+                !record.shortest_path.as_ref().unwrap().is_empty(),
+                "budget_starved must retain its static path evidence"
+            );
+        }
+    }
+
+    let prompt = fs::read_to_string(out.join("prompt-001.md")).unwrap();
+    assert!(prompt.contains(
+        "sink_xrefs included=16 omitted=45 total=61; sink_paths included=15 budget_starved=1 unreachable_from_entry=1"
+    ));
+    assert!(prompt.contains(
+        "- `imp:open`: budget_starved (path exists, len: 8, xrefs: 7; raise --budget or narrow focus)"
+    ));
+    assert!(!prompt.contains("- `imp:open`: unreachable_from_entry"));
+    assert!(prompt.contains("- `imp:_exit`: unreachable_from_entry (xrefs: 2)"));
+}
+
+#[test]
+fn synthetic_crowding_fixture_is_deterministic_across_fresh_stores() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-crowding-determinism-binary");
+    let fixture = synthetic_crowding_fixture_path();
+    for budget in [8000usize, 2500usize] {
+        let first = run_crowding_build(&temp, &input, &fixture, budget, &format!("det-{budget}-a"));
+        let second =
+            run_crowding_build(&temp, &input, &fixture, budget, &format!("det-{budget}-b"));
+        for name in ["graph.json", "plan.json", "prompt-001.md"] {
+            assert_eq!(
+                sha256_hex(&read(&first.join(name))),
+                sha256_hex(&read(&second.join(name))),
+                "{name} differs between fresh-store crowding runs at budget {budget}"
+            );
+        }
+    }
+}
+
+#[test]
+fn diff_reports_sink_path_status_transitions() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-crowding-diff-binary");
+    let fixture = synthetic_crowding_fixture_path();
+    let normal = run_crowding_build(&temp, &input, &fixture, 8000, "diff-normal");
+    let tight = run_crowding_build(&temp, &input, &fixture, 2500, "diff-tight");
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(normal.join("plan.json"))
+        .arg(tight.join("plan.json"))
+        .arg("--format")
+        .arg("json")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let plan_diff: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let changes = plan_diff["sink_path_status_changes"]
+        .as_array()
+        .expect("sink_path_status_changes array");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["sink_id"], "imp:open");
+    assert_eq!(changes[0]["from"], "included");
+    assert_eq!(changes[0]["to"], "budget_starved");
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(normal.join("plan.json"))
+        .arg(tight.join("plan.json"))
+        .arg("--format")
+        .arg("text")
+        .arg("--exit-code")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("sink_path_status_changes (1):"));
+    assert!(text.contains("~ `imp:open`: included -> budget_starved"));
 }
 
 #[test]

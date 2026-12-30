@@ -96,15 +96,38 @@ pub struct FocusCategoryMatch {
     pub matched_sink_ids: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SinkPathStatus {
+    #[default]
+    Included,
+    BudgetStarved,
+    UnreachableFromEntry,
+}
+
+impl SinkPathStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SinkPathStatus::Included => "included",
+            SinkPathStatus::BudgetStarved => "budget_starved",
+            SinkPathStatus::UnreachableFromEntry => "unreachable_from_entry",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct SinkRecord {
     pub sink_id: String,
     pub total_xrefs: usize,
     pub included_xrefs: usize,
     pub omitted_xrefs: usize,
+    #[serde(default)]
+    pub path_status: SinkPathStatus,
     pub reachable_from_entry: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortest_path: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortest_path_len: Option<usize>,
     pub alternate_dag_paths: u64,
     pub alternate_dag_paths_saturated: bool,
     pub alternate_dag_paths_kind: String,
@@ -134,6 +157,12 @@ pub struct PruningAccounting {
     pub matching_sink_xrefs_omitted: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sink_records: Vec<SinkRecord>,
+    #[serde(default)]
+    pub sink_paths_included: usize,
+    #[serde(default)]
+    pub sink_paths_budget_starved: usize,
+    #[serde(default)]
+    pub sink_paths_unreachable_from_entry: usize,
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub library_functions: usize,
     #[serde(default, skip_serializing_if = "is_zero_usize")]
@@ -163,6 +192,17 @@ impl PruningAccounting {
             self.matching_sink_xrefs_omitted,
             self.matching_sink_xrefs_total,
         );
+        if self.sink_paths_included > 0
+            || self.sink_paths_budget_starved > 0
+            || self.sink_paths_unreachable_from_entry > 0
+        {
+            line.push_str(&format!(
+                "; sink_paths included={} budget_starved={} unreachable_from_entry={}",
+                self.sink_paths_included,
+                self.sink_paths_budget_starved,
+                self.sink_paths_unreachable_from_entry
+            ));
+        }
         if self.library_functions > 0 || self.library_inferred > 0 || self.library_libsig > 0 {
             line.push_str(&format!(
                 "; library_functions={} (inferred={}, libsig={})",
@@ -283,12 +323,22 @@ impl Default for PlanOptions {
 }
 
 pub fn sink_record_line(record: &SinkRecord) -> String {
-    let path = match &record.shortest_path {
-        Some(path) if record.reachable_from_entry => {
-            let ids: Vec<String> = path.iter().map(|id| format!("`{id}`")).collect();
-            format!("shortest_path={}", ids.join(" -> "))
+    let path = match record.path_status {
+        SinkPathStatus::Included => match &record.shortest_path {
+            Some(path) => {
+                let ids: Vec<String> = path.iter().map(|id| format!("`{id}`")).collect();
+                format!("shortest_path={}", ids.join(" -> "))
+            }
+            None => format!("unreachable_from_entry (xrefs: {})", record.total_xrefs),
+        },
+        SinkPathStatus::BudgetStarved => format!(
+            "budget_starved (path exists, len: {}, xrefs: {}; raise --budget or narrow focus)",
+            record.shortest_path_len.unwrap_or(0),
+            record.total_xrefs
+        ),
+        SinkPathStatus::UnreachableFromEntry => {
+            format!("unreachable_from_entry (xrefs: {})", record.total_xrefs)
         }
-        _ => format!("unreachable_from_entry (xrefs: {})", record.total_xrefs),
     };
     format!(
         "- `{}`: {}; xrefs included={} omitted={} total={}; alternate_dag_paths={}{} (condensation_dag, cap={})",
@@ -488,6 +538,9 @@ struct SinkXref {
 struct SinkPathInfo {
     sink_id: String,
     shortest_path: Option<Vec<String>>,
+    shortest_path_len: Option<usize>,
+    path_edges: Vec<(String, String, String)>,
+    path_app_nodes: Vec<String>,
     alternate_dag_paths: u64,
     alternate_dag_paths_saturated: bool,
 }
@@ -971,10 +1024,30 @@ impl FocusAnalysis {
         let mut sink_paths = Vec::with_capacity(matched_sinks.len());
         for sink_id in &matched_sinks {
             let shortest_path = shortest_path_to_sink(sink_id, &entry_sources, &adjacency);
+            let shortest_path_len = shortest_path
+                .as_ref()
+                .map(|path| path.len().saturating_sub(1));
+            let mut path_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
+            let mut path_app_nodes: BTreeSet<String> = BTreeSet::new();
             if let Some(path) = &shortest_path {
+                for id in path {
+                    if nodes_by_id
+                        .get(id.as_str())
+                        .is_some_and(|node| node.kind == "function" && node.noise == "app")
+                    {
+                        path_app_nodes.insert(id.clone());
+                    }
+                }
                 for pair in path.windows(2) {
                     if let Some(raw_edges) = edge_map.get(&(pair[0].clone(), pair[1].clone())) {
                         reserved_path_edges.extend(raw_edges.iter().cloned());
+                        for edge in raw_edges {
+                            path_edges.insert((
+                                edge.from_id.clone(),
+                                edge.to_id.clone(),
+                                edge.kind.clone(),
+                            ));
+                        }
                     }
                 }
             }
@@ -983,6 +1056,9 @@ impl FocusAnalysis {
             sink_paths.push(SinkPathInfo {
                 sink_id: sink_id.clone(),
                 shortest_path,
+                shortest_path_len,
+                path_edges: path_edges.into_iter().collect(),
+                path_app_nodes: path_app_nodes.into_iter().collect(),
                 alternate_dag_paths,
                 alternate_dag_paths_saturated,
             });
@@ -1000,7 +1076,11 @@ impl FocusAnalysis {
         }
     }
 
-    fn sink_records(&self, included_edges: &BTreeSet<(String, String, String)>) -> Vec<SinkRecord> {
+    fn sink_records(
+        &self,
+        included_edges: &BTreeSet<(String, String, String)>,
+        included_nodes: &BTreeSet<String>,
+    ) -> Vec<SinkRecord> {
         let mut xrefs_by_sink: BTreeMap<&str, Vec<&SinkXref>> = BTreeMap::new();
         for xref in &self.sink_xrefs {
             xrefs_by_sink
@@ -1020,13 +1100,30 @@ impl FocusAnalysis {
                     .iter()
                     .filter(|xref| sink_xref_included(xref, included_edges))
                     .count();
+                let path_status = if info.shortest_path.is_none() {
+                    SinkPathStatus::UnreachableFromEntry
+                } else if info
+                    .path_edges
+                    .iter()
+                    .all(|edge| included_edges.contains(edge))
+                    && info
+                        .path_app_nodes
+                        .iter()
+                        .all(|id| included_nodes.contains(id))
+                {
+                    SinkPathStatus::Included
+                } else {
+                    SinkPathStatus::BudgetStarved
+                };
                 SinkRecord {
                     sink_id: info.sink_id.clone(),
                     total_xrefs,
                     included_xrefs,
                     omitted_xrefs: total_xrefs.saturating_sub(included_xrefs),
+                    path_status,
                     reachable_from_entry: info.shortest_path.is_some(),
                     shortest_path: info.shortest_path.clone(),
+                    shortest_path_len: info.shortest_path_len,
                     alternate_dag_paths: info.alternate_dag_paths,
                     alternate_dag_paths_saturated: info.alternate_dag_paths_saturated,
                     alternate_dag_paths_kind: "condensation_dag".to_string(),
@@ -1039,11 +1136,12 @@ impl FocusAnalysis {
     fn sink_section_lines(
         &self,
         included_edges: &BTreeSet<(String, String, String)>,
+        included_nodes: &BTreeSet<String>,
     ) -> Vec<String> {
         if !self.active || self.sink_paths.is_empty() {
             return Vec::new();
         }
-        self.sink_records(included_edges)
+        self.sink_records(included_edges, included_nodes)
             .iter()
             .map(sink_record_line)
             .collect()
@@ -2033,8 +2131,9 @@ fn assemble_slice_step_with_reserved(
         .collect();
     let key_string_ids = referenced_strings.into_iter().collect();
     let edges: Vec<PlanEdge> = included_edges.into_iter().collect();
+    let included_nodes: BTreeSet<String> = selected.keys().cloned().collect();
     let sink_section_lines = focus
-        .map(|focus| focus.sink_section_lines(&included_edge_keys(&edges)))
+        .map(|focus| focus.sink_section_lines(&included_edge_keys(&edges), &included_nodes))
         .unwrap_or_default();
 
     PlanStep {
@@ -2276,7 +2375,8 @@ fn refresh_sink_section_lines(step: &mut PlanStep, focus: &FocusAnalysis) {
     }
     let mut keys = included_edge_keys(&step.edges);
     keys.extend(included_edge_keys(&step.top_edges));
-    step.sink_section_lines = focus.sink_section_lines(&keys);
+    let included_nodes: BTreeSet<String> = step.node_ids.iter().cloned().collect();
+    step.sink_section_lines = focus.sink_section_lines(&keys, &included_nodes);
 }
 
 fn make_skeleton_step(
@@ -2327,7 +2427,6 @@ fn make_skeleton_step(
         hub_node_ids: Vec::new(),
         sink_section_lines: Vec::new(),
     };
-    refresh_sink_section_lines(&mut step, focus);
 
     // Reserve compact representations for functions on shortest entry->sink
     // paths before trimming fixed sections or expanding large digest bodies.
@@ -2347,6 +2446,7 @@ fn make_skeleton_step(
         step.representations.push(representation);
         selected_index.insert(id, idx);
     }
+    refresh_sink_section_lines(&mut step, focus);
 
     let reserve_for_hubs = budget / 4;
     let fixed_limit = budget
@@ -2882,8 +2982,12 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
     }
 
     let mut included_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut included_nodes: BTreeSet<String> = BTreeSet::new();
     let mut stubbed_edges: BTreeSet<(String, String, String)> = BTreeSet::new();
     for step in &plan.steps {
+        for id in &step.node_ids {
+            included_nodes.insert(id.clone());
+        }
         for edge in step.edges.iter().chain(step.top_edges.iter()) {
             included_edges.insert((edge.from_id.clone(), edge.to_id.clone(), edge.kind.clone()));
         }
@@ -2919,10 +3023,22 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
     let matching_sink_xrefs_omitted =
         matching_sink_xrefs_total.saturating_sub(matching_sink_xrefs_included);
     let sink_records = if focus.active {
-        focus.sink_records(&included_edges)
+        focus.sink_records(&included_edges, &included_nodes)
     } else {
         Vec::new()
     };
+    let sink_paths_included = sink_records
+        .iter()
+        .filter(|record| record.path_status == SinkPathStatus::Included)
+        .count();
+    let sink_paths_budget_starved = sink_records
+        .iter()
+        .filter(|record| record.path_status == SinkPathStatus::BudgetStarved)
+        .count();
+    let sink_paths_unreachable_from_entry = sink_records
+        .iter()
+        .filter(|record| record.path_status == SinkPathStatus::UnreachableFromEntry)
+        .count();
 
     plan.pruning = PruningAccounting {
         total_app_functions,
@@ -2940,6 +3056,9 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
         matching_sink_xrefs_included,
         matching_sink_xrefs_omitted,
         sink_records,
+        sink_paths_included,
+        sink_paths_budget_starved,
+        sink_paths_unreachable_from_entry,
         library_functions,
         library_inferred,
         library_libsig,
@@ -2947,7 +3066,7 @@ fn finalize_pruning_accounting(plan: &mut Plan, graph: &Graph, focus: &FocusAnal
     if plan.steps.len() == 1 {
         plan.steps[0].sink_section_lines = if focus.active {
             focus
-                .sink_records(&included_edges)
+                .sink_records(&included_edges, &included_nodes)
                 .iter()
                 .map(sink_record_line)
                 .collect()
