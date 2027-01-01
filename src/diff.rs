@@ -562,6 +562,15 @@ fn plan_metadata_fields(plan: &Plan) -> Result<BTreeMap<String, Value>> {
         serde_json::to_value(&plan.pruning).context("failed to serialize pruning accounting")?,
     );
     fields.insert(
+        "mini".to_string(),
+        plan.mini
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()
+            .context("failed to serialize mini accounting")?
+            .unwrap_or(Value::Null),
+    );
+    fields.insert(
         "tool.zword_version".to_string(),
         Value::String(plan.tool.zword_version.clone()),
     );
@@ -1098,6 +1107,7 @@ mod tests {
             focus_categories: Vec::new(),
             sinks: Vec::new(),
             pruning: crate::plan::PruningAccounting::default(),
+            mini: None,
             requested_seeds: vec!["fn:0x1".to_string()],
             resolved_seeds: vec!["fn:0x1".to_string()],
             steps: vec![PlanStep {

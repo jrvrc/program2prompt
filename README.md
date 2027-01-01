@@ -13,6 +13,8 @@ It resolves stripped startup callbacks, supports directional slices from
 function, import, string, and global seeds, prioritizes sensitive-API paths
 with explicit pruning accounting, collapses recursion into a Tarjan SCC
 condensation DAG, lifts compact deterministic specs (`--style spec|hybrid`),
+a lossless minified/aliased code style (`--style mini`) with explicit
+unreachable-function accounting,
 recovers `zword`'s 256-byte-truncated strings from read-only ELF bytes, scans
 read-only bytes for published-standard constants, packs prompts with
 selectable tokenizers, fences adversarial binary text, diffs canonical
@@ -678,7 +680,7 @@ regression tests cover invalid `--sig-db` inputs.
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--style code|spec|hybrid] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--style code|spec|hybrid|mini] [--keep-unreachable] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
 program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
 program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget] [--reduce-budget <tokens>]
@@ -703,7 +705,8 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
 | `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
-| `--style <style>` | `build` | `code` (default), `spec`, `hybrid` | Matches `build --help`: "Prompt style: code (default), compact spec, or hybrid spec header + code". `code` preserves the highest-fidelity code/digest prompt; `spec` emits one compact deterministic interface/behavioral prompt with no function bodies (cannot be combined with `--mode map-reduce`); `hybrid` prepends the compact spec summary to the budgeted code/digest prompt (header tokens are reserved from `--budget`). Recorded in `plan.json` and prompt headers. |
+| `--style <style>` | `build` | `code` (default), `spec`, `hybrid`, `mini` | Matches `build --help`. `code` preserves the raw auditable highest-fidelity code/digest prompt; `spec` emits one compact deterministic interface/behavioral prompt with no function bodies (cannot be combined with `--mode map-reduce`); `hybrid` prepends the compact spec summary to the budgeted code/digest prompt (header tokens are reserved from `--budget`); `mini` emits a lossless minified/aliased `code` prompt with a canonical-ID legend and explicit unreachable accounting (cannot be combined with `--mode map-reduce`). Recorded in `plan.json` and prompt headers. |
+| `--keep-unreachable` | `build` (`--style mini`) | Off by default | With `--style mini`, keep all `app` functions instead of omitting statically unreachable ones. Omitted IDs and `omitted_unreachable_count` are recorded in `plan.json` (`mini`); use this when indirect calls, signal handlers, `atexit` handlers, or `.init_array` callbacks may matter. |
 | `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs (`fn:0x...`), `crt` entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
 | `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
 | `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values: `filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`, `runtime`, `other`. |
@@ -755,12 +758,29 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 
 ### Prompt Styles
 
-Flag values match `program2prompt build --help`: `--style code|spec|hybrid`
+Flag values match `program2prompt build --help`: `--style code|spec|hybrid|mini`
 (`code` is the default).
 
 - **`code`** (default): Highest fidelity for exact reconstruction and deep
   analysis. The v0.5.0-style canonical prompt with budgeted function
   bodies/digests, edges, key strings, imports, and optional constant matches.
+  Kept as the raw auditable baseline.
+- **`mini`**: Deterministic lossless minified/aliased `code`: a compact alias
+  legend keeps every full canonical ID (`f1=fn:0x...`, `i1=imp:...`,
+  `s1=str:0x...`, `g1=glb:0x...`) so `check-citations` still passes, repeated
+  `// assumes:` lines are deduplicated into `A1`, `A2`, … entries, widening or
+  equal-width same-signedness casts are conservatively removed (never narrowing
+  or signedness changes), and whitespace is tightened without dropping control
+  flow, call order, branches, operators, constants, or literals. By default it
+  keeps entry/export-reachable app functions plus body-referenced app
+  functions and omits other unreachable CRT/PLT/boilerplate app functions,
+  recording `omitted_unreachable_count`, `kept_function_ids`,
+  `omitted_unreachable_ids`, and `keep_unreachable` under `mini` in
+  `plan.json` and a prompt warning that indirect calls, signal handlers,
+  `atexit` handlers, or `.init_array` callbacks may appear unreachable
+  statically. Pass `--keep-unreachable` to retain all app functions. All
+  names, literals, and bodies use the same escaping and balanced
+  `<untrusted_text>` fences.
 - **`spec`**: Compact deterministic interface/behavioral prompt (~5× smaller,
   zero LLM calls; not with `--mode map-reduce`), derived from the graph +
   bodies. It lifts CLI options/usage (`getopt`/`getopt_long` optstrings and
@@ -826,7 +846,9 @@ stripped only for compilation.
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
 - **`plan.json`** — `schema_version`, `mode`, `style` (`code` / `spec` /
-  `hybrid`), `binary`, `tool` (including
+  `hybrid` / `mini`), optional `mini` accounting (`keep_unreachable`,
+  `total_app_functions`, `kept_functions`, `omitted_unreachable_count`,
+  `kept_function_ids`, `omitted_unreachable_ids`), `binary`, `tool` (including
   `sig_db_sha256` and `sig_db_provenance`), `budget`,
   optional `reduce_budget` (map-reduce), `estimated_tokens`, `full_app_tokens`, `direction`, `focus_categories`,
   `sinks`, `pruning`, `requested_seeds`, `resolved_seeds`, and ordered `steps`.
@@ -855,8 +877,8 @@ stripped only for compilation.
   Markdown rendered from the plan and pinned prompt template. Headers record
   binary hash/name, `zword` version, signature-db hash and provenance
   (`none` / `inferred` / `libsig`), tokenizer name/version,
-  prompt-template version/SHA-256, mode, style (`code` / `spec` / `hybrid`),
-  token budget (and `leaf_budget` / `reduce_budget` in `prompt-reduce.md`),
+  prompt-template version/SHA-256, mode, style (`code` / `spec` / `hybrid` /
+  `mini`), token budget (and `leaf_budget` / `reduce_budget` in `prompt-reduce.md`),
   estimated tokens, a
   concise `- pruning:` accounting line, optional `## Sink paths` records before
   function bodies, optional `## Constant matches (heuristic indicators)`
@@ -949,7 +971,9 @@ cargo build --offline
   changed-digest deltas, `--sig-db` path/provenance/library tagging and
   adversarial signature-name escaping,
   `pack-reduce` schema/citation/fencing/budget validation and determinism,
-  tokenizer metadata consistency, and citation-check reports.
+  `mini` alias legend/cast-safety/unreachable accounting/escaping and
+  `--keep-unreachable`, tokenizer metadata consistency, and citation-check
+  reports.
 - `cargo build --offline` verifies the pinned dependency set builds without
   network access once Cargo's dependency cache is populated; runtime BPE
   vocabulary loading uses embedded tables with zero network downloads.

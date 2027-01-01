@@ -54,6 +54,7 @@ enum BuildStyleArg {
     Code,
     Spec,
     Hybrid,
+    Mini,
 }
 
 impl From<BuildStyleArg> for plan::PromptStyle {
@@ -62,6 +63,7 @@ impl From<BuildStyleArg> for plan::PromptStyle {
             BuildStyleArg::Code => plan::PromptStyle::Code,
             BuildStyleArg::Spec => plan::PromptStyle::Spec,
             BuildStyleArg::Hybrid => plan::PromptStyle::Hybrid,
+            BuildStyleArg::Mini => plan::PromptStyle::Mini,
         }
     }
 }
@@ -161,9 +163,12 @@ enum Commands {
         /// Planning mode: auto, full, slice, skeleton, or map-reduce.
         #[arg(long, value_enum, default_value_t = BuildMode::Auto)]
         mode: BuildMode,
-        /// Prompt style: code (default), compact spec, or hybrid spec header + code.
+        /// Prompt style: code (default), compact spec, hybrid spec header + code, mini, or arch.
         #[arg(long, value_enum, default_value_t = BuildStyleArg::Code)]
         style: BuildStyleArg,
+        /// With --style mini: keep all app functions instead of omitting statically unreachable ones.
+        #[arg(long = "keep-unreachable")]
+        keep_unreachable: bool,
         /// Slice expansion direction: forward, backward, or both.
         #[arg(long, value_enum, default_value_t = DirectionArg::Forward)]
         direction: DirectionArg,
@@ -510,6 +515,7 @@ pub fn run() -> Result<()> {
             seeds,
             mode,
             style,
+            keep_unreachable,
             direction,
             focus_categories,
             sinks,
@@ -540,6 +546,7 @@ pub fn run() -> Result<()> {
                 sinks,
                 reduce_budget,
                 style: style.into(),
+                keep_unreachable,
             },
         ),
         Commands::Inspect { db, tokenizer } => run_inspect(&db, tokenizer.into()),

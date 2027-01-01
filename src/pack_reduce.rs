@@ -450,6 +450,7 @@ mod tests {
             focus_categories: Vec::new(),
             sinks: Vec::new(),
             pruning: crate::plan::PruningAccounting::default(),
+            mini: None,
             requested_seeds: Vec::new(),
             resolved_seeds: Vec::new(),
             steps: Vec::new(),

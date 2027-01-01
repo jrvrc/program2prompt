@@ -6,6 +6,7 @@ pub mod diff;
 pub mod elf;
 pub mod extract;
 pub mod graph;
+pub mod mini;
 pub mod pack_reduce;
 pub mod plan;
 pub mod render;

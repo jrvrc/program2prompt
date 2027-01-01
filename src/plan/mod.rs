@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::BodyRecord;
 use crate::graph::imports::{classify_import, IMPORT_CATEGORIES};
 use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
+use crate::mini::MiniAccounting;
 use crate::render::{
     build_digest_body, decompiled_body_line_count, digest_counts, quote_untrusted_inline,
     reduce_leaf_extra_text, render_edge_lines, render_stub_body, render_untrusted_value,
@@ -234,6 +235,8 @@ pub struct Plan {
     pub sinks: Vec<String>,
     #[serde(default)]
     pub pruning: PruningAccounting,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mini: Option<MiniAccounting>,
     pub requested_seeds: Vec<String>,
     pub resolved_seeds: Vec<String>,
     pub steps: Vec<PlanStep>,
@@ -279,6 +282,7 @@ pub enum PromptStyle {
     Code,
     Spec,
     Hybrid,
+    Mini,
 }
 
 impl PromptStyle {
@@ -287,6 +291,7 @@ impl PromptStyle {
             PromptStyle::Code => "code",
             PromptStyle::Spec => "spec",
             PromptStyle::Hybrid => "hybrid",
+            PromptStyle::Mini => "mini",
         }
     }
 
@@ -294,6 +299,7 @@ impl PromptStyle {
         match value {
             "spec" => PromptStyle::Spec,
             "hybrid" => PromptStyle::Hybrid,
+            "mini" => PromptStyle::Mini,
             _ => PromptStyle::Code,
         }
     }
@@ -307,6 +313,7 @@ pub struct PlanOptions {
     pub sinks: Vec<String>,
     pub reduce_budget: Option<usize>,
     pub style: PromptStyle,
+    pub keep_unreachable: bool,
 }
 
 impl Default for PlanOptions {
@@ -318,6 +325,7 @@ impl Default for PlanOptions {
             sinks: Vec::new(),
             reduce_budget: None,
             style: PromptStyle::Code,
+            keep_unreachable: false,
         }
     }
 }
@@ -1490,8 +1498,13 @@ pub fn build_plan_with_options(
     let requested_mode = options.mode;
     let direction = options.direction;
     let style = options.style;
-    if style == PromptStyle::Spec && requested_mode == PlanMode::MapReduce {
-        bail!("--style spec cannot be combined with --mode map-reduce");
+    if matches!(style, PromptStyle::Spec | PromptStyle::Mini)
+        && requested_mode == PlanMode::MapReduce
+    {
+        bail!(
+            "--style {} cannot be combined with --mode map-reduce",
+            style.as_str()
+        );
     }
     let hybrid_header_text = if style == PromptStyle::Hybrid {
         crate::spec::render_spec_body(graph, bodies, true)
@@ -1613,12 +1626,20 @@ pub fn build_plan_with_options(
         focus_categories,
         sinks: requested_sinks,
         pruning: PruningAccounting::default(),
+        mini: None,
         requested_seeds,
         resolved_seeds,
         steps: vec![step],
     };
     finalize_pruning_accounting(&mut plan, graph, &focus);
     enrich_representation_metadata(graph, bodies, tokenizer, &mut plan);
+    if style == PromptStyle::Mini {
+        plan.mini = Some(crate::mini::build_accounting(
+            graph,
+            bodies,
+            options.keep_unreachable,
+        ));
+    }
     apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer);
     Ok(plan)
 }
@@ -1647,6 +1668,14 @@ fn apply_style_token_estimates(
                 step.estimated_tokens = step.estimated_tokens.saturating_add(header_tokens);
             }
             plan.estimated_tokens = plan.steps.iter().map(|step| step.estimated_tokens).sum();
+        }
+        PromptStyle::Mini => {
+            let rendered = crate::mini::render_prompt(graph, bodies, plan);
+            let estimate = tokenizer.count_tokens(&rendered);
+            if let Some(step) = plan.steps.first_mut() {
+                step.estimated_tokens = estimate;
+            }
+            plan.estimated_tokens = estimate;
         }
     }
 }
@@ -3303,6 +3332,7 @@ fn build_map_reduce_plan(
         focus_categories: Vec::new(),
         sinks: Vec::new(),
         pruning: PruningAccounting::default(),
+        mini: None,
         requested_seeds,
         resolved_seeds,
         steps,
