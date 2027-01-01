@@ -783,19 +783,25 @@ Flag values match `program2prompt build --help`: `--style code|spec|hybrid|mini`
   `<untrusted_text>` fences.
 - **`spec`**: Compact deterministic interface/behavioral prompt (~5× smaller,
   zero LLM calls; not with `--mode map-reduce`), derived from the graph +
-  bodies. It lifts CLI options/usage (`getopt`/`getopt_long` optstrings and
-  option names), `getenv` keys, exact `puts`/`fputs`/`fwrite`/`printf` (and
-  `fprintf("%s", ...)`) trailing-newline semantics when a literal is visibly
-  passed to a known output call (`fputs`/`fwrite`/`printf`/`fprintf` emit
-  literal bytes verbatim with no extra trailing newline added; `puts` appends
-  one `\n`; unrecognized or indirect paths get no speculative annotation),
-  error/format strings with conservative exit-code links, a capability summary
-  with per-sink paths (negative facts are stated only when pruning accounting
-  has zero omissions), neutral standard constant indicators with the
-  `bit-order/reflection, init, xorout` caveat (CRC-32/CRC-32C matches do not
-  prove bit-order/reflection (refin/refout), init, or xorout), quiet
-  `[fn:0x...]` provenance, and escaped/fenced untrusted literals. Bodies are
-  never copied into the spec.
+  bodies + bounded read-only ELF64 bytes. It lifts CLI options/usage
+  (`getopt`/`getopt_long` optstrings and option names), safe bounds-checked
+  ELF64 `struct option[]` tables from `.rodata`/`.data.rel.ro`/`.data`
+  sections marked `provenance: binary_bytes_struct` (strict entry/table/name
+  caps; malformed/truncated tables skipped; option names escaped as untrusted
+  data), deterministic standard C header requirements derived from observed
+  imports (for example `<stdlib.h>` for `getenv`, `<getopt.h>`, `<dirent.h>`,
+  `<sys/stat.h>`, `<sys/wait.h>`, `<unistd.h>`, `<signal.h>`), `getenv` keys,
+  exact `puts`/`fputs`/`fwrite`/`printf` (and `fprintf("%s", ...)`)
+  trailing-newline semantics when a literal is visibly passed to a known
+  output call (`fputs`/`fwrite`/`printf`/`fprintf` emit literal bytes verbatim
+  with no extra trailing newline added; `puts` appends one `\n`; unrecognized
+  or indirect paths get no speculative annotation), error/format strings with
+  conservative exit-code links, a capability summary with per-sink paths
+  (negative facts are stated only when pruning accounting has zero omissions),
+  neutral standard constant indicators with the `bit-order/reflection, init,
+  xorout` caveat (CRC-32/CRC-32C matches do not prove bit-order/reflection
+  (refin/refout), init, or xorout), quiet `[fn:0x...]` provenance, and
+  escaped/fenced untrusted literals. Bodies are never copied into the spec.
 - **`hybrid`**: Prepends the compact `spec` summary ahead of the budgeted
   code/digest prompt so interface, constants, and capabilities stay visible
   alongside partial code. Header tokens are reserved during planning so
@@ -972,8 +978,9 @@ cargo build --offline
   adversarial signature-name escaping,
   `pack-reduce` schema/citation/fencing/budget validation and determinism,
   `mini` alias legend/cast-safety/unreachable accounting/escaping and
-  `--keep-unreachable`, tokenizer metadata consistency, and citation-check
-  reports.
+  `--keep-unreachable`, `spec` ELF64 option-table parsing/required-header
+  derivation/malformed-table handling, tokenizer metadata consistency, and
+  citation-check reports.
 - `cargo build --offline` verifies the pinned dependency set builds without
   network access once Cargo's dependency cache is populated; runtime BPE
   vocabulary loading uses embedded tables with zero network downloads.

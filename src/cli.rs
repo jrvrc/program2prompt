@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use crate::citations;
 use crate::db;
 use crate::diff;
+use crate::elf::ElfImage;
 use crate::extract::zword_cli::default_jobs;
 use crate::extract::{
     finalize_sig_db_metadata, recover_strings_from_binary, scan_constants_from_binary,
@@ -345,15 +346,26 @@ fn run_build(
     finalize_sig_db_metadata(&mut extraction, sig_db.as_ref(), options.fixture.is_some());
     recover_strings_from_binary(&mut extraction, binary)?;
     scan_constants_from_binary(&mut extraction, binary)?;
+    let elf_image = fs::read(binary)
+        .ok()
+        .and_then(|bytes| ElfImage::parse(bytes).ok());
     let mut conn = Connection::open_in_memory().context("failed to open in-memory SQLite")?;
     db::write_extraction(&mut conn, &extraction)?;
 
     let graph = graph::analyze_db(&conn, &tokenizer)?;
     db::persist_analysis(&mut conn, &graph)?;
     let bodies = db::load_bodies(&conn)?;
-    let plan =
-        plan::build_plan_with_options(&graph, &bodies, budget, seeds, &tokenizer, plan_options)?;
-    let prompts = render::render_plan(&graph, &plan, &bodies, &tokenizer)?;
+    let plan = plan::build_plan_with_options_and_elf(
+        &graph,
+        &bodies,
+        budget,
+        seeds,
+        &tokenizer,
+        plan_options,
+        elf_image.as_ref(),
+    )?;
+    let prompts =
+        render::render_plan_with_elf(&graph, &plan, &bodies, &tokenizer, elf_image.as_ref())?;
 
     fs::create_dir_all(out_dir)
         .with_context(|| format!("failed to create output directory {}", out_dir.display()))?;

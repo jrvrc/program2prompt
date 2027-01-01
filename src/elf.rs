@@ -4,6 +4,11 @@ use anyhow::{bail, Context, Result};
 pub const MAX_ELF_BYTES: usize = 256 * 1024 * 1024;
 /// Hard cap for a single recovered NUL-terminated string.
 pub const MAX_RECOVERED_STRING_BYTES: usize = 8 * 1024;
+/// Hard caps for bounded `struct option[]` table parsing.
+pub const MAX_OPTION_TABLE_ENTRIES: usize = 64;
+pub const MAX_OPTION_TABLES: usize = 32;
+pub const MAX_OPTION_NAME_BYTES: usize = 64;
+pub const MAX_OPTION_SECTION_BYTES: usize = 8 * 1024 * 1024;
 
 const ELF_HEADER_SIZE: usize = 64;
 const ELF64_PHDR_SIZE: usize = 56;
@@ -51,6 +56,24 @@ impl ElfSection {
     pub fn writable(&self) -> bool {
         self.flags & SHF_WRITE != 0
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElfOptionEntry {
+    pub name: String,
+    pub name_ptr: u64,
+    pub has_arg: u32,
+    pub flag_ptr: Option<u64>,
+    pub val: u32,
+    pub entry_addr: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElfOptionTable {
+    pub section: String,
+    pub vaddr: u64,
+    pub entries: Vec<ElfOptionEntry>,
+    pub end_vaddr: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -302,6 +325,158 @@ impl ElfImage {
     }
 
     /// Read-only file-backed ranges in deterministic address order.
+    fn vaddr_to_offset(&self, vaddr: u64) -> Option<u64> {
+        let segment = self.segments.iter().find(|segment| {
+            vaddr >= segment.vaddr && vaddr < segment.vaddr.saturating_add(segment.filesz)
+        })?;
+        let delta = vaddr - segment.vaddr;
+        segment.offset.checked_add(delta)
+    }
+
+    fn addr_is_mapped(&self, vaddr: u64) -> bool {
+        self.vaddr_to_offset(vaddr)
+            .is_some_and(|offset| offset < self.bytes.len() as u64)
+    }
+
+    fn read_option_name(&self, vaddr: u64) -> Option<String> {
+        let offset = self.vaddr_to_offset(vaddr)?;
+        let offset = usize::try_from(offset).ok()?;
+        let limit = offset.checked_add(MAX_OPTION_NAME_BYTES)?;
+        let limit = limit.min(self.bytes.len());
+        let slice = self.bytes.get(offset..limit)?;
+        let mut collected = Vec::new();
+        for &byte in slice {
+            if byte == 0 {
+                if collected.is_empty() {
+                    return None;
+                }
+                if collected.iter().any(|&b| !(0x20..=0x7e).contains(&b)) {
+                    return None;
+                }
+                return String::from_utf8(collected).ok();
+            }
+            collected.push(byte);
+        }
+        // Require a NUL terminator within MAX_OPTION_NAME_BYTES.
+        None
+    }
+
+    /// Bounded, read-only parsing of ELF64 `struct option[]` tables from
+    /// mapped `.rodata` / `.data.rel.ro` / `.data` sections. Returns tables in
+    /// canonical `(vaddr, section)` order; malformed or unterminated tables are
+    /// skipped without panicking.
+    pub fn parse_option_tables(&self) -> Vec<ElfOptionTable> {
+        let mut candidates: Vec<&ElfSection> = self
+            .sections
+            .iter()
+            .filter(|section| {
+                matches!(section.name.as_str(), ".rodata" | ".data.rel.ro" | ".data")
+                    && section.section_type == 1
+                    && section.alloc()
+                    && section.size >= 32
+                    && section.size <= MAX_OPTION_SECTION_BYTES as u64
+            })
+            .collect();
+        candidates.sort_by(|a, b| (a.addr, a.name.as_str()).cmp(&(b.addr, b.name.as_str())));
+        let mut results: Vec<ElfOptionTable> = Vec::new();
+        for section in candidates {
+            if results.len() >= MAX_OPTION_TABLES {
+                break;
+            }
+            let Ok(offset) = usize::try_from(section.offset) else {
+                continue;
+            };
+            let Ok(size) = usize::try_from(section.size) else {
+                continue;
+            };
+            let Some(end) = offset.checked_add(size) else {
+                continue;
+            };
+            let Some(blob) = self.bytes.get(offset..end) else {
+                continue;
+            };
+            let mut off = 0usize;
+            while off + 32 <= blob.len() && results.len() < MAX_OPTION_TABLES {
+                let vaddr = match section.addr.checked_add(off as u64) {
+                    Some(value) => value,
+                    None => break,
+                };
+                if vaddr % 8 != 0 {
+                    off += 1;
+                    continue;
+                }
+                let mut entries: Vec<ElfOptionEntry> = Vec::new();
+                let mut pos = off;
+                let mut terminated = false;
+                while pos + 32 <= blob.len() && entries.len() < MAX_OPTION_TABLE_ENTRIES {
+                    let chunk = &blob[pos..pos + 32];
+                    let name_ptr = read_u64(chunk, 0).ok().unwrap_or(0);
+                    let has_arg = read_u32(chunk, 8).ok().unwrap_or(u32::MAX);
+                    let flag_ptr = read_u64(chunk, 16).ok().unwrap_or(1);
+                    let val = read_u32(chunk, 24).ok().unwrap_or(0);
+                    if name_ptr == 0 {
+                        if chunk.iter().all(|&byte| byte == 0) {
+                            terminated = true;
+                        }
+                        break;
+                    }
+                    if has_arg > 2 {
+                        break;
+                    }
+                    let Some(name) = self.read_option_name(name_ptr) else {
+                        break;
+                    };
+                    if flag_ptr != 0 && !self.addr_is_mapped(flag_ptr) {
+                        break;
+                    }
+                    let Some(entry_addr) = section.addr.checked_add(pos as u64) else {
+                        break;
+                    };
+                    entries.push(ElfOptionEntry {
+                        name,
+                        name_ptr,
+                        has_arg,
+                        flag_ptr: (flag_ptr != 0).then_some(flag_ptr),
+                        val,
+                        entry_addr,
+                    });
+                    pos += 32;
+                    if pos + 32 <= blob.len() && blob[pos..pos + 32].iter().all(|&byte| byte == 0) {
+                        terminated = true;
+                        break;
+                    }
+                }
+                if !entries.is_empty() && terminated {
+                    let table = ElfOptionTable {
+                        section: section.name.clone(),
+                        vaddr,
+                        entries,
+                        end_vaddr: section.addr.saturating_add(pos as u64),
+                    };
+                    if !results.iter().any(|existing| {
+                        existing.section == table.section
+                            && existing.vaddr == table.vaddr
+                            && existing.entries.len() == table.entries.len()
+                            && existing
+                                .entries
+                                .iter()
+                                .zip(table.entries.iter())
+                                .all(|(a, b)| {
+                                    a.name == b.name && a.has_arg == b.has_arg && a.val == b.val
+                                })
+                    }) {
+                        results.push(table);
+                    }
+                    off = pos + 32;
+                } else {
+                    off += 8;
+                }
+            }
+        }
+        results.sort_by(|a, b| (a.vaddr, a.section.as_str()).cmp(&(b.vaddr, b.section.as_str())));
+        results
+    }
+
     pub fn read_only_ranges(&self) -> Vec<&ElfSegment> {
         self.segments
             .iter()
@@ -390,11 +565,141 @@ pub(crate) mod test_support {
         image.extend_from_slice(&data);
         image
     }
+
+    /// Build a minimal ELF64 image with named sections placed in one PT_LOAD
+    /// segment anchored at virtual address `0x400000`. Each section is
+    /// `(name, flags, vaddr, bytes)`.
+    pub(crate) fn elf64_with_sections(sections: &[(&str, u32, u64, Vec<u8>)]) -> Vec<u8> {
+        const VADDR_BASE: u64 = 0x400000;
+        const DATA_OFFSET: usize = 0x400;
+        let max_end = sections
+            .iter()
+            .map(|(_, _, vaddr, bytes)| (*vaddr - VADDR_BASE) as usize + bytes.len())
+            .max()
+            .unwrap_or(0);
+        let mut blob = vec![0u8; max_end];
+        for (_, _, vaddr, bytes) in sections {
+            let start = (*vaddr - VADDR_BASE) as usize;
+            blob[start..start + bytes.len()].copy_from_slice(bytes);
+        }
+        let mut shstrtab = vec![0u8];
+        let mut name_offsets = Vec::new();
+        for (name, _, _, _) in sections {
+            name_offsets.push(shstrtab.len());
+            shstrtab.extend_from_slice(name.as_bytes());
+            shstrtab.push(0);
+        }
+        let shstr_name_offset = shstrtab.len();
+        shstrtab.extend_from_slice(b".shstrtab\0");
+        let data_len = blob.len();
+        let shstrtab_offset = DATA_OFFSET + data_len;
+        let mut image = vec![0u8; shstrtab_offset + shstrtab.len()];
+        image[DATA_OFFSET..DATA_OFFSET + data_len].copy_from_slice(&blob);
+        image[shstrtab_offset..].copy_from_slice(&shstrtab);
+        while image.len() % 8 != 0 {
+            image.push(0);
+        }
+        let shoff = image.len();
+        let section_count = sections.len() + 2;
+        image.resize(shoff + 64 * section_count, 0);
+        image[0..4].copy_from_slice(b"\x7fELF");
+        image[4] = 2;
+        image[5] = 1;
+        image[6] = 1;
+        image[16..18].copy_from_slice(&2u16.to_le_bytes());
+        image[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+        image[20..24].copy_from_slice(&1u32.to_le_bytes());
+        image[32..40].copy_from_slice(&64u64.to_le_bytes());
+        image[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
+        image[52..54].copy_from_slice(&64u16.to_le_bytes());
+        image[54..56].copy_from_slice(&56u16.to_le_bytes());
+        image[56..58].copy_from_slice(&1u16.to_le_bytes());
+        image[58..60].copy_from_slice(&64u16.to_le_bytes());
+        image[60..62].copy_from_slice(&(section_count as u16).to_le_bytes());
+        image[62..64].copy_from_slice(&((sections.len() + 1) as u16).to_le_bytes());
+        let ph = 64;
+        image[ph..ph + 4].copy_from_slice(&1u32.to_le_bytes());
+        image[ph + 4..ph + 8].copy_from_slice(&4u32.to_le_bytes());
+        image[ph + 8..ph + 16].copy_from_slice(&(DATA_OFFSET as u64).to_le_bytes());
+        image[ph + 16..ph + 24].copy_from_slice(&VADDR_BASE.to_le_bytes());
+        image[ph + 24..ph + 32].copy_from_slice(&VADDR_BASE.to_le_bytes());
+        image[ph + 32..ph + 40].copy_from_slice(&(data_len as u64).to_le_bytes());
+        image[ph + 40..ph + 48].copy_from_slice(&(data_len as u64).to_le_bytes());
+        image[ph + 48..ph + 56].copy_from_slice(&0x1000u64.to_le_bytes());
+        let write_section = |image: &mut [u8],
+                             index: usize,
+                             name_offset: u32,
+                             section_type: u32,
+                             flags: u64,
+                             addr: u64,
+                             offset: u64,
+                             size: u64| {
+            let base = shoff + index * 64;
+            image[base..base + 4].copy_from_slice(&name_offset.to_le_bytes());
+            image[base + 4..base + 8].copy_from_slice(&section_type.to_le_bytes());
+            image[base + 8..base + 16].copy_from_slice(&flags.to_le_bytes());
+            image[base + 16..base + 24].copy_from_slice(&addr.to_le_bytes());
+            image[base + 24..base + 32].copy_from_slice(&offset.to_le_bytes());
+            image[base + 32..base + 40].copy_from_slice(&size.to_le_bytes());
+            image[base + 48..base + 56].copy_from_slice(&1u64.to_le_bytes());
+        };
+        for (index, (_, flags, vaddr, bytes)) in sections.iter().enumerate() {
+            let offset = DATA_OFFSET + (*vaddr - VADDR_BASE) as usize;
+            write_section(
+                &mut image,
+                index + 1,
+                name_offsets[index] as u32,
+                1,
+                u64::from(*flags),
+                *vaddr,
+                offset as u64,
+                bytes.len() as u64,
+            );
+        }
+        write_section(
+            &mut image,
+            sections.len() + 1,
+            shstr_name_offset as u32,
+            3,
+            0,
+            0,
+            shstrtab_offset as u64,
+            shstrtab.len() as u64,
+        );
+        image
+    }
+
+    /// Build a minimal ELF64 with a `.rodata` name table and a `.data.rel.ro`
+    /// `struct option[]` chain from `(name, has_arg, val)` entries.
+    pub(crate) fn option_table_elf(entries: &[(&str, u32, u32)]) -> Vec<u8> {
+        let mut rodata = vec![0u8; 1];
+        let mut pointers = Vec::new();
+        for (name, _, _) in entries {
+            let offset = rodata.len();
+            rodata.extend_from_slice(name.as_bytes());
+            rodata.push(0);
+            pointers.push(0x400100u64 + offset as u64);
+        }
+        let mut table = Vec::new();
+        for ((_, has_arg, val), pointer) in entries.iter().zip(pointers.iter()) {
+            table.extend_from_slice(&pointer.to_le_bytes());
+            table.extend_from_slice(&has_arg.to_le_bytes());
+            table.extend_from_slice(&0u32.to_le_bytes());
+            table.extend_from_slice(&0u64.to_le_bytes());
+            table.extend_from_slice(&val.to_le_bytes());
+            table.extend_from_slice(&0u32.to_le_bytes());
+        }
+        table.extend_from_slice(&[0u8; 32]);
+        elf64_with_sections(&[
+            (".rodata", 2, 0x400100, rodata),
+            (".data.rel.ro", 3, 0x401000, table),
+        ])
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::minimal_elf64;
+    use super::test_support::{minimal_elf64, option_table_elf};
     use super::*;
 
     #[test]
@@ -431,6 +736,71 @@ mod tests {
         assert!(image.read_c_string(0x500000, 64).is_none());
         assert!(image.read_c_string(0x900000, 64).is_none());
         assert!(image.read_c_string(0x400000, 0).is_none());
+    }
+
+    #[test]
+    fn parses_valid_struct_option_table_with_bounds() {
+        let elf = option_table_elf(&[
+            ("input", 1, b'i' as u32),
+            ("output", 1, b'o' as u32),
+            ("recursive", 0, b'r' as u32),
+        ]);
+        let image = ElfImage::parse(elf).unwrap();
+        let tables = image.parse_option_tables();
+        assert_eq!(tables.len(), 1);
+        let table = &tables[0];
+        assert_eq!(table.section, ".data.rel.ro");
+        assert_eq!(table.vaddr, 0x401000);
+        assert_eq!(table.entries.len(), 3);
+        assert_eq!(table.entries[0].name, "input");
+        assert_eq!(table.entries[0].has_arg, 1);
+        assert_eq!(table.entries[0].val, b'i' as u32);
+        assert_eq!(table.entries[1].name, "output");
+        assert_eq!(table.entries[2].name, "recursive");
+        assert_eq!(table.entries[2].has_arg, 0);
+    }
+
+    #[test]
+    fn malformed_and_truncated_option_tables_are_skipped() {
+        use super::test_support::elf64_with_sections;
+
+        let parse_table = |table: Vec<u8>, rodata: Vec<u8>| {
+            let elf = elf64_with_sections(&[
+                (".rodata", 2, 0x400100, rodata),
+                (".data.rel.ro", 3, 0x401000, table),
+            ]);
+            ElfImage::parse(elf).unwrap().parse_option_tables()
+        };
+        let mut rodata = vec![0u8];
+        let name_offset = rodata.len();
+        rodata.extend_from_slice(b"bad\0");
+        let name_ptr = 0x400100u64 + name_offset as u64;
+        // Unterminated chain.
+        let mut table = Vec::new();
+        table.extend_from_slice(&name_ptr.to_le_bytes());
+        table.extend_from_slice(&0u32.to_le_bytes());
+        table.extend_from_slice(&0u32.to_le_bytes());
+        table.extend_from_slice(&0u64.to_le_bytes());
+        table.extend_from_slice(&b'x'.to_le_bytes());
+        table.extend_from_slice(&0u32.to_le_bytes());
+        assert!(parse_table(table.clone(), rodata.clone()).is_empty());
+        // Invalid has_arg.
+        table.extend_from_slice(&[0u8; 32]);
+        table[8..12].copy_from_slice(&9u32.to_le_bytes());
+        assert!(parse_table(table, rodata.clone()).is_empty());
+        // Unmapped name pointer.
+        let mut unmapped = vec![0u8; 64];
+        unmapped[0..8].copy_from_slice(&0xdead_beefu64.to_le_bytes());
+        assert!(parse_table(unmapped, rodata.clone()).is_empty());
+        // Non-printable name bytes.
+        let bad_rodata = vec![0u8, b'a', 0x01, 0];
+        let mut non_printable = vec![0u8; 64];
+        non_printable[0..8].copy_from_slice(&0x400100u64.to_le_bytes());
+        assert!(parse_table(non_printable, bad_rodata).is_empty());
+        // Truncated ELF itself still rejects cleanly.
+        let mut truncated = option_table_elf(&[("input", 1, b'i' as u32)]);
+        truncated.truncate(80);
+        assert!(ElfImage::parse(truncated).is_err());
     }
 
     #[test]

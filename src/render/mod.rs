@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::constants::ConstantMatch;
 use crate::db::BodyRecord;
+use crate::elf::ElfImage;
 use crate::graph::{is_call_like_kind, Graph, GraphNode};
 use crate::plan::{sink_record_line, Plan, PlanEdge, PlanStep, PromptStyle};
 use crate::tokenizer::Tokenizer;
@@ -525,6 +526,7 @@ fn build_step_context(
     plan: &Plan,
     step: &PlanStep,
     bodies: &BTreeMap<String, BodyRecord>,
+    elf: Option<&ElfImage>,
 ) -> Result<PromptCtx> {
     let nodes_by_id: BTreeMap<&str, &GraphNode> = graph
         .nodes
@@ -678,7 +680,7 @@ fn build_step_context(
     let spec_body = match style {
         PromptStyle::Code | PromptStyle::Mini => String::new(),
         PromptStyle::Spec | PromptStyle::Hybrid => {
-            crate::spec::render_spec_body(graph, bodies, allow_negative_facts)
+            crate::spec::render_spec_body_with_elf(graph, bodies, allow_negative_facts, elf)
         }
     };
     let constant_matches: Vec<String> = graph
@@ -758,7 +760,18 @@ impl PromptRenderer {
         step: &PlanStep,
         bodies: &BTreeMap<String, BodyRecord>,
     ) -> Result<String> {
-        let context = build_step_context(graph, plan, step, bodies)?;
+        self.render_step_with_elf(graph, plan, step, bodies, None)
+    }
+
+    pub fn render_step_with_elf(
+        &self,
+        graph: &Graph,
+        plan: &Plan,
+        step: &PlanStep,
+        bodies: &BTreeMap<String, BodyRecord>,
+        elf: Option<&ElfImage>,
+    ) -> Result<String> {
+        let context = build_step_context(graph, plan, step, bodies, elf)?;
         let mut markdown = self
             .handlebars
             .render("prompt", &context)
@@ -775,6 +788,16 @@ pub fn render_plan(
     plan: &Plan,
     bodies: &BTreeMap<String, BodyRecord>,
     tokenizer: &dyn Tokenizer,
+) -> Result<Vec<RenderedPrompt>> {
+    render_plan_with_elf(graph, plan, bodies, tokenizer, None)
+}
+
+pub fn render_plan_with_elf(
+    graph: &Graph,
+    plan: &Plan,
+    bodies: &BTreeMap<String, BodyRecord>,
+    tokenizer: &dyn Tokenizer,
+    elf: Option<&ElfImage>,
 ) -> Result<Vec<RenderedPrompt>> {
     if PromptStyle::parse(&plan.style) == PromptStyle::Mini {
         let markdown = crate::mini::render_prompt(graph, bodies, plan);
@@ -797,7 +820,7 @@ pub fn render_plan(
 
     let mut prompts = Vec::with_capacity(plan.steps.len());
     for step in &plan.steps {
-        let markdown = renderer.render_step(graph, plan, step, bodies)?;
+        let markdown = renderer.render_step_with_elf(graph, plan, step, bodies, elf)?;
         let token_count = tokenizer.count_tokens(&markdown);
         let sha256 = sha256_hex(markdown.as_bytes());
         prompts.push(RenderedPrompt {

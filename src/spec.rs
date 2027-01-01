@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::constants::ConstantMatch;
 use crate::db::BodyRecord;
+use crate::elf::ElfImage;
 use crate::graph::imports::IMPORT_CATEGORIES;
 use crate::graph::{is_call_like_kind, Graph, GraphNode};
 use crate::render::{quote_untrusted_inline, render_untrusted_value};
@@ -66,6 +67,111 @@ const CAPABILITY_HINTS: &[(&str, &str)] = &[
     ("memmove", "byte copy"),
     ("memset", "byte fill"),
 ];
+
+const SUPPORTED_EXTRA_HEADERS: &[&str] = &["errno.h", "stdbool.h", "stddef.h", "stdint.h"];
+
+fn import_base_name(name: &str) -> &str {
+    let mut base = name.split('@').next().unwrap_or(name);
+    loop {
+        if let Some(rest) = base
+            .strip_prefix("__isoc99_")
+            .or_else(|| base.strip_prefix("__isoc23_"))
+        {
+            base = rest;
+            continue;
+        }
+        if let Some(inner) = base
+            .strip_prefix("__")
+            .and_then(|rest| rest.strip_suffix("_chk"))
+        {
+            base = inner;
+            continue;
+        }
+        if let Some(inner) = base.strip_suffix("_unlocked") {
+            base = inner;
+            continue;
+        }
+        break;
+    }
+    base
+}
+
+fn header_for_import(name: &str) -> Option<&'static str> {
+    let base = import_base_name(name);
+    match base {
+        "getopt" | "getopt_long" | "getopt_long_only" => Some("getopt.h"),
+        "argp_parse" => Some("argp.h"),
+        "getenv" | "secure_getenv" | "malloc" | "calloc" | "realloc" | "free" | "exit"
+        | "abort" | "system" | "qsort" | "strtol" | "strtoul" | "atoi" | "abs" | "_Exit"
+        | "realpath" | "bsearch" | "rand" | "srand" => Some("stdlib.h"),
+        "fopen" | "fopen64" | "fclose" | "fgets" | "fputs" | "fread" | "fwrite" | "fprintf"
+        | "printf" | "puts" | "perror" | "fflush" | "getline" | "getdelim" | "__getdelim"
+        | "snprintf" | "sprintf" | "fputc" | "putchar" | "ferror" | "fdopen" | "getchar"
+        | "fgetc" | "vfprintf" | "vprintf" | "fseek" | "ftell" | "rewind" | "scanf" | "sscanf" => {
+            Some("stdio.h")
+        }
+        "open" | "open64" | "openat" | "creat" | "fcntl" => Some("fcntl.h"),
+        "close" | "read" | "write" | "lseek" | "fork" | "vfork" | "_exit" | "execvp" | "execve"
+        | "execv" | "execl" | "execlp" | "getcwd" | "readlink" | "unlink" | "rmdir" | "dup2"
+        | "access" | "alarm" | "pipe" | "isatty" | "getpid" | "sleep" | "usleep" | "chdir"
+        | "fchdir" | "truncate" | "ftruncate" | "symlink" => Some("unistd.h"),
+        "opendir" | "readdir" | "closedir" | "fdopendir" | "scandir" => Some("dirent.h"),
+        "stat" | "lstat" | "fstat" | "fstatat" | "mkdir" | "chmod" | "chown" | "umask"
+        | "mknod" | "mkfifo" => Some("sys/stat.h"),
+        "waitpid" | "wait" => Some("sys/wait.h"),
+        "signal" | "sigaction" | "kill" | "raise" | "sigprocmask" | "sigemptyset"
+        | "sigfillset" | "sigaddset" | "sigdelset" | "setitimer" => Some("signal.h"),
+        "strcmp" | "strncmp" | "strlen" | "strcpy" | "strncpy" | "strcat" | "memcpy"
+        | "memmove" | "memset" | "strchr" | "strrchr" | "strstr" | "strtok" | "strdup"
+        | "memcmp" => Some("string.h"),
+        "mmap" | "munmap" => Some("sys/mman.h"),
+        "socket" | "socketpair" | "connect" | "bind" | "listen" | "accept" | "send" | "recv"
+        | "shutdown" | "getaddrinfo" | "freeaddrinfo" | "setsockopt" | "getsockopt" => {
+            Some("sys/socket.h")
+        }
+        "dlopen" | "dlsym" | "dlclose" | "dlerror" => Some("dlfcn.h"),
+        "pthread_create" | "pthread_join" | "pthread_mutex_lock" | "pthread_mutex_unlock" => {
+            Some("pthread.h")
+        }
+        _ => None,
+    }
+}
+
+fn derive_required_headers(
+    imports: &[&GraphNode],
+) -> (Vec<String>, BTreeMap<String, BTreeSet<String>>) {
+    let mut headers: BTreeSet<String> = SUPPORTED_EXTRA_HEADERS
+        .iter()
+        .map(|header| (*header).to_string())
+        .collect();
+    let mut by_header: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for import in imports {
+        if let Some(header) = header_for_import(&import.name) {
+            headers.insert(header.to_string());
+            by_header
+                .entry(header.to_string())
+                .or_default()
+                .insert(import.name.clone());
+        }
+    }
+    (headers.into_iter().collect(), by_header)
+}
+
+fn option_has_arg_name(value: u32) -> &'static str {
+    match value {
+        0 => "no_argument",
+        1 => "required_argument",
+        2 => "optional_argument",
+        _ => "unknown",
+    }
+}
+
+fn is_safe_option_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
 
 fn capability_hint(name: &str) -> Option<&'static str> {
     if let Some((_, hint)) = CAPABILITY_HINTS.iter().find(|(key, _)| *key == name) {
@@ -897,6 +1003,17 @@ pub fn render_spec_body(
     bodies: &BTreeMap<String, BodyRecord>,
     allow_negative_facts: bool,
 ) -> String {
+    render_spec_body_with_elf(graph, bodies, allow_negative_facts, None)
+}
+
+/// Render the deterministic specification sections with optional read-only
+/// ELF64 `struct option[]` parsing.
+pub fn render_spec_body_with_elf(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    allow_negative_facts: bool,
+    elf: Option<&ElfImage>,
+) -> String {
     let mut nodes: Vec<&GraphNode> = graph.nodes.iter().collect();
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     let app_nodes: Vec<&GraphNode> = nodes
@@ -950,6 +1067,7 @@ pub fn render_spec_body(
     let help_set: BTreeSet<&str> = help_ids.iter().map(String::as_str).collect();
 
     let (optstring, getopt_fns) = parse_optstring_and_fns(bodies);
+    let option_tables = elf.map(ElfImage::parse_option_tables).unwrap_or_default();
     let mut short_opts = BTreeSet::new();
     let mut long_opts = BTreeSet::new();
     if let Some(optstring) = &optstring {
@@ -1002,6 +1120,13 @@ pub fn render_spec_body(
                 {
                     long_opts.insert(format!("--{}", node.name));
                 }
+            }
+        }
+    }
+    for table in &option_tables {
+        for entry in &table.entries {
+            if is_safe_option_name(&entry.name) {
+                long_opts.insert(format!("--{}", entry.name));
             }
         }
     }
@@ -1246,6 +1371,48 @@ pub fn render_spec_body(
         lines.push(format!("- Detected short options: {short_list}"));
         lines.push(format!("- Detected long options: {long_list}"));
     }
+    if elf.is_some() {
+        if option_tables.is_empty() {
+            lines.push(
+                "- Long option table: none parsed from ELF64 struct option[] data sections."
+                    .to_string(),
+            );
+        } else {
+            lines.push(
+                "- Long option table (provenance: `binary_bytes_struct`; parsed from bounded read-only ELF64 `.rodata`/`.data.rel.ro`/`.data` section bytes):"
+                    .to_string(),
+            );
+            for table in &option_tables {
+                let fields = table
+                    .entries
+                    .iter()
+                    .map(|entry| {
+                        let byte = (entry.val & 0xff) as u8;
+                        let printable = if (0x20..=0x7e).contains(&byte) {
+                            format!(" ({})", quote_untrusted_inline(&(byte as char).to_string()))
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{} has_arg={} ({}) val=0x{:02x}{}",
+                            quote_untrusted_inline(&entry.name),
+                            entry.has_arg,
+                            option_has_arg_name(entry.has_arg),
+                            byte,
+                            printable
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                lines.push(format!(
+                    "  - {} @0x{:x}: {}",
+                    quote_untrusted_inline(&table.section),
+                    table.vaddr,
+                    fields
+                ));
+            }
+        }
+    }
     if env_keys.is_empty() {
         lines.push("- No getenv/secure_getenv environment keys were detected.".to_string());
     } else {
@@ -1279,6 +1446,40 @@ pub fn render_spec_body(
                 lines.push(rendered_string(node));
             }
         }
+    }
+    lines.push(String::new());
+
+    lines.push(
+        "## Required standard C headers (derived deterministically from observed imports)"
+            .to_string(),
+    );
+    let (headers, header_imports) = derive_required_headers(&imports);
+    if headers.is_empty() {
+        lines.push("- (none)".to_string());
+    } else {
+        lines.push(format!(
+            "- {}",
+            headers
+                .iter()
+                .map(|header| format!("<{header}>"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+    }
+    if !header_imports.is_empty() {
+        let detail = header_imports
+            .iter()
+            .map(|(header, names)| {
+                let rendered = names
+                    .iter()
+                    .map(|name| quote_untrusted_inline(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("<{header}>: {rendered}")
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        lines.push(format!("- import->header: {detail}"));
     }
     lines.push(String::new());
 
@@ -1558,6 +1759,49 @@ mod tests {
             }],
             stats: GraphStats::default(),
         }
+    }
+
+    #[test]
+    fn spec_derives_required_headers_and_parses_elf_option_tables_safely() {
+        let mut graph = spec_graph();
+        for (id, name) in [
+            ("imp:getopt_long", "getopt_long"),
+            ("imp:opendir", "opendir"),
+            ("imp:stat", "stat"),
+            ("imp:signal", "signal"),
+            ("imp:waitpid", "waitpid"),
+            ("imp:fork", "fork"),
+            ("imp:fgets", "fgets"),
+        ] {
+            graph.nodes.push(node(id, "import", name));
+        }
+        let bodies = BTreeMap::new();
+        let elf_bytes = crate::elf::test_support::option_table_elf(&[
+            ("input", 1, b'i' as u32),
+            ("output", 1, b'o' as u32),
+            ("evil</untrusted_text>\"", 0, b'x' as u32),
+        ]);
+        let elf = ElfImage::parse(elf_bytes).unwrap();
+        let first = render_spec_body_with_elf(&graph, &bodies, true, Some(&elf));
+        let second = render_spec_body_with_elf(&graph, &bodies, true, Some(&elf));
+        assert_eq!(first, second);
+        assert!(first.contains("binary_bytes_struct"));
+        assert!(first.contains("\"input\" has_arg=1 (required_argument) val=0x69 (\"i\")"));
+        assert!(first.contains("`--input`"));
+        assert!(first.contains("\"evil\\u003c/untrusted_text\\u003e\\\"\""));
+        assert!(!first.contains("evil</untrusted_text>\""));
+        assert!(first.contains("<stdlib.h>"));
+        assert!(first.contains("<getopt.h>"));
+        assert!(first.contains("<dirent.h>"));
+        assert!(first.contains("<sys/stat.h>"));
+        assert!(first.contains("<signal.h>"));
+        assert!(first.contains("<sys/wait.h>"));
+        assert!(first.contains("<unistd.h>"));
+        assert!(first.contains("<stdio.h>: \"fgets\""));
+        assert!(first.contains("<stdlib.h>: \"getenv\""));
+        let without_elf = render_spec_body(&graph, &bodies, true);
+        assert!(!without_elf.contains("binary_bytes_struct"));
+        assert!(without_elf.contains("<stdlib.h>: \"getenv\""));
     }
 
     #[test]

@@ -5,6 +5,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::db::BodyRecord;
+use crate::elf::ElfImage;
 use crate::graph::imports::{classify_import, IMPORT_CATEGORIES};
 use crate::graph::{is_call_like_kind, BinaryInfo, Graph, GraphEdge, GraphNode, ToolInfo};
 use crate::mini::MiniAccounting;
@@ -1495,6 +1496,18 @@ pub fn build_plan_with_options(
     tokenizer: &dyn Tokenizer,
     options: &PlanOptions,
 ) -> Result<Plan> {
+    build_plan_with_options_and_elf(graph, bodies, budget, seeds, tokenizer, options, None)
+}
+
+pub fn build_plan_with_options_and_elf(
+    graph: &Graph,
+    bodies: &BTreeMap<String, BodyRecord>,
+    budget: usize,
+    seeds: &[String],
+    tokenizer: &dyn Tokenizer,
+    options: &PlanOptions,
+    elf: Option<&ElfImage>,
+) -> Result<Plan> {
     let requested_mode = options.mode;
     let direction = options.direction;
     let style = options.style;
@@ -1507,7 +1520,7 @@ pub fn build_plan_with_options(
         );
     }
     let hybrid_header_text = if style == PromptStyle::Hybrid {
-        crate::spec::render_spec_body(graph, bodies, true)
+        crate::spec::render_spec_body_with_elf(graph, bodies, true, elf)
     } else {
         String::new()
     };
@@ -1551,7 +1564,7 @@ pub fn build_plan_with_options(
         plan.sinks = requested_sinks;
         finalize_pruning_accounting(&mut plan, graph, &focus);
         enrich_representation_metadata(graph, bodies, tokenizer, &mut plan);
-        apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer);
+        apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer, elf);
         return Ok(plan);
     }
 
@@ -1640,7 +1653,7 @@ pub fn build_plan_with_options(
             options.keep_unreachable,
         ));
     }
-    apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer);
+    apply_style_token_estimates(&mut plan, graph, bodies, style, tokenizer, elf);
     Ok(plan)
 }
 
@@ -1650,11 +1663,12 @@ fn apply_style_token_estimates(
     bodies: &BTreeMap<String, BodyRecord>,
     style: PromptStyle,
     tokenizer: &dyn Tokenizer,
+    elf: Option<&ElfImage>,
 ) {
     match style {
         PromptStyle::Code => {}
         PromptStyle::Spec => {
-            let body = crate::spec::render_spec_body(graph, bodies, true);
+            let body = crate::spec::render_spec_body_with_elf(graph, bodies, true, elf);
             let estimate = tokenizer.count_tokens(&body) + 320;
             if let Some(step) = plan.steps.first_mut() {
                 step.estimated_tokens = estimate;
@@ -1662,7 +1676,7 @@ fn apply_style_token_estimates(
             plan.estimated_tokens = estimate;
         }
         PromptStyle::Hybrid => {
-            let header = crate::spec::render_spec_body(graph, bodies, true);
+            let header = crate::spec::render_spec_body_with_elf(graph, bodies, true, elf);
             let header_tokens = tokenizer.count_tokens(&header) + 8;
             for step in &mut plan.steps {
                 step.estimated_tokens = step.estimated_tokens.saturating_add(header_tokens);
