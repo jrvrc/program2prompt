@@ -12,34 +12,38 @@ binaries into canonical call/xref graphs and token-budgeted LLM prompts using
 It resolves stripped startup callbacks, supports directional slices from
 function, import, string, and global seeds, prioritizes sensitive-API paths
 with explicit pruning accounting, collapses recursion into a Tarjan SCC
-condensation DAG, lifts compact deterministic specs (`--style spec|hybrid`),
-a lossless minified/aliased code style (`--style mini`) with explicit
-unreachable-function accounting, a compact architectural triage/security
-blueprint (`--style arch` with canonical `arch.json`),
-recovers `zword`'s 256-byte-truncated strings from read-only ELF bytes, scans
-read-only bytes for published-standard constants, packs prompts with
-selectable tokenizers, fences adversarial binary text, diffs canonical
-artifacts, and verifies model-cited node IDs against SQLite. Every stage up to
-and including prompt files and packed map-reduce prompts is byte-for-byte
-reproducible; only the external LLM inference step is non-deterministic.
+condensation DAG, and renders deterministic prompts in five styles:
+`--style code` (raw auditable baseline), `--style spec` (compact interface
+contract), `--style hybrid` (spec header plus budgeted code), `--style mini`
+(lossless minified/aliased code with explicit unreachable-function
+accounting), and `--style arch` (architectural triage/security blueprint with
+canonical `arch.json`). It recovers `zword`'s 256-byte-truncated strings from
+read-only ELF bytes, scans read-only bytes for published-standard constants,
+packs prompts with selectable tokenizers, fences adversarial binary text,
+diffs canonical artifacts, and verifies model-cited node IDs against SQLite.
+Every stage up to and including prompt files and packed map-reduce prompts is
+byte-for-byte reproducible; only the external LLM inference step is
+non-deterministic.
 
 ## Status (v0.7.0)
 
 - **Current release:** `v0.7.0`.
 - **Prompt template:** version `8`, SHA-256
   `131f31447415dad45e617845a11219e437fa526b9aa385d1e84580ec65a847d1`
-  (`mini` and `arch` use dedicated deterministic renderers with the same
-  pinned template metadata and untrusted-text rules).
+  (`mini` and `arch` use dedicated deterministic renderers that still record
+  the pinned template version/SHA-256 metadata and apply untrusted-data
+  framing/escaping).
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
   and rejects other versions. Optional user-supplied `--sig-db <set-file>`
   uses `zword libsig-apply --set-file` / `libsig-matches` to tag matched
   functions `library` with `libsig` provenance; no signature sets are bundled,
   and fixture-supplied library flags are recorded as `inferred`.
-- **Verified binary path:** real-binary extraction, planning, and rendering
-  have been verified against x86-64 Linux ELF binaries (including
-  `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64 ELF fixtures).
-  ARM64 ELF, Windows PE, and macOS Mach-O are not yet covered by repository
-  fixtures or tests. See [`docs/zword-cli.md`](docs/zword-cli.md).
+- **Verified target binary format:** real-binary extraction, planning, and
+  rendering have been verified on Linux hosts against x86-64 Linux ELF
+  binaries (including `/usr/bin/grep` and the recorded `zword 0.2.6` x86-64
+  ELF fixtures). ARM64 ELF, Windows PE, and macOS Mach-O targets are not yet
+  covered by repository fixtures or tests. See
+  [`docs/zword-cli.md`](docs/zword-cli.md).
 - **Offline boundary:** all implemented commands are local; the pipeline does
   not make network calls or invoke an LLM API.
 
@@ -56,7 +60,8 @@ Binary
 (3) Plan ────────── full | slice | skeleton | map-reduce + token budget
   │
   ▼
-(4) Render ──────── Handlebars Markdown, escaped untrusted fences
+(4) Render ──────── deterministic Markdown (Handlebars + mini/arch renderers),
+                    escaped untrusted fences/framing
   │
   ══════════════════ Determinism Boundary ══════════════════
   │
@@ -118,9 +123,9 @@ such as GNU grep.
   or sensitive data from the target binary. Review prompts before sending them
   to external services, use a local model or offline flow for confidential
   targets, and do not send material without authorization.
-- **Current compatibility limits.** `v0.7.0` is verified on x86-64 Linux ELF
-  binaries (on a Linux host). ARM64 ELF, PE, and Mach-O targets are not yet
-  covered by repository fixtures or tests.
+- **Current compatibility limits.** The verified host OS is Linux, and the
+  verified target binary format is x86-64 Linux ELF (`v0.7.0`). ARM64 ELF,
+  PE, and Mach-O targets are not yet covered by repository fixtures or tests.
 - **User-supplied signature sets.** `--sig-db` accepts only user-supplied
   `zword` library signature set files (regular, non-symlink, bounded regular
   files); `program2prompt` never bundles third-party or system-library
@@ -213,7 +218,7 @@ triage_out/
 ```
 
 On `/usr/bin/grep`, the example above produces `estimated_tokens: 7988` in
-`plan.json` and a ~7,910-token `prompt-001.md` when counted with `cl100k`.
+`plan.json` and a 7,922-token `prompt-001.md` when counted with `cl100k`.
 The prompt header records `tokenizer: cl100k`, `mode: skeleton`, the budget,
 and the prompt-template version/SHA-256.
 
@@ -353,18 +358,19 @@ silent. Real `/usr/bin/grep` focused-skeleton accounting (`--mode skeleton
 ```json
 "pruning": {
   "total_app_functions": 293,
-  "full": 0,
-  "digest": 1,
+  "full": 2,
+  "digest": 0,
   "stub": 8,
-  "omitted": 284,
+  "omitted": 283,
   "total_edges": 1192,
-  "edges_included": 47,
+  "edges_included": 50,
   "edges_stubbed": 0,
-  "edges_omitted": 1145,
+  "edges_omitted": 1142,
   "focus_category_matches": [
-    {"category": "filesystem", "matched_sink_ids": ["imp:open", "..."]}
+    {"category": "filesystem", "matched_sink_ids": ["imp:close", "..."]},
+    {"category": "process", "matched_sink_ids": ["imp:_exit", "imp:abort", "imp:exit"]}
   ],
-  "matched_sinks": ["imp:open", "..."],
+  "matched_sinks": ["imp:_exit", "imp:abort", "..."],
   "matching_sink_xrefs_total": 61,
   "matching_sink_xrefs_included": 25,
   "matching_sink_xrefs_omitted": 36,
@@ -423,9 +429,9 @@ The accounting invariants are exact (`sink_xrefs` corresponds to the
 `matching_sink_xrefs_*` fields, and `sink_records` reconciles per sink):
 
 - `full + digest + stub + omitted == total_app_functions`
-  (`0 + 1 + 8 + 284 == 293`)
+  (`2 + 0 + 8 + 283 == 293`)
 - `edges_included + edges_stubbed + edges_omitted == total_edges`
-  (`47 + 0 + 1145 == 1192`)
+  (`50 + 0 + 1142 == 1192`)
 - `matching_sink_xrefs_included + matching_sink_xrefs_omitted == matching_sink_xrefs_total`
   (`25 + 36 == 61`)
 - For every `sink_records` entry:
@@ -446,7 +452,7 @@ capped `alternate_dag_paths (condensation_dag, cap=1000)`,
 `budget_starved (path exists, len: K, xrefs: N; raise --budget or narrow
 focus)`, or `unreachable_from_entry (xrefs: N)`. For the `/usr/bin/grep` backward
 `imp:getopt_long` slice in Workflow 2, `plan.json` records `resolved_seeds:
-["fn:0x5120"]`, `estimated_tokens: 7988 / 8000`, and
+["fn:0x5120"]`, `estimated_tokens: 7998 / 8000`, and
 `full=0 digest=1 stub=0 omitted=292 total_app_functions=293`,
 `edges_included=78 edges_stubbed=30 edges_omitted=1084 total_edges=1192`.
 
@@ -469,10 +475,10 @@ budget and defaults to `--budget` when omitted (backwards-compatible). Both are
 recorded in `plan.json` (`budget` and `reduce_budget`) and shown in the
 `prompt-reduce.md` header (`token_budget` / `leaf_budget` and `reduce_budget`).
 On `/usr/bin/grep` at budget 8000 (reduce budget defaulting to 8000) this yields
-22 prompts: leaf prompts `prompt-001.md` through `prompt-021.md`, followed by
-the final synthesis prompt `prompt-reduce.md`. Each leaf is within budget and includes full bodies or
-deterministic digests as needed. `plan.json` lists every step with explicit
-`depends_on` edges and places the reduce step last.
+23 prompts: leaf prompts `prompt-001.md` through `prompt-022.md`, followed by
+the final synthesis prompt `prompt-reduce.md`. Each leaf is within budget and
+includes full bodies or deterministic digests as needed. `plan.json` lists
+every step with explicit `depends_on` edges and places the reduce step last.
 
 `prompt-reduce.md` contains binary metadata, entrypoints, categorized imports,
 key strings, inter-batch edges, a named slot for every leaf, and the required
@@ -498,9 +504,13 @@ the reduce prompt with `pack-reduce`:
 mkdir -p ./mr_out/summaries
 # Write ./mr_out/summaries/001.json, 002.json, ... (one per leaf step ID)
 
-# ./triage_out/program.db is created by the extract command shown in Workflow 4
+# Create the SQLite database used for citation validation
+program2prompt extract /usr/bin/grep \
+  --db ./mr_out/program.db \
+  --tokenizer cl100k
+
 program2prompt pack-reduce \
-  --db ./triage_out/program.db \
+  --db ./mr_out/program.db \
   --plan ./mr_out/plan.json \
   --summaries ./mr_out/summaries \
   --out ./mr_out/prompt-reduce-packed.md
@@ -529,16 +539,10 @@ code review pipeline. It extracts unique canonical IDs
 including punctuation-adjacent citations, and checks them against SQLite
 `nodes`.
 
-`build` writes `graph.json`, `plan.json`, and prompt files; create the SQLite
-database for citation checks with `extract`:
+If you built `./triage_out` in Workflow 1 (or with any other `build` command),
+create the SQLite database for citation checks with `extract`:
 
 ```bash
-program2prompt build /usr/bin/grep \
-  --mode skeleton \
-  --budget 8000 \
-  --tokenizer cl100k \
-  --out ./triage_out
-
 program2prompt extract /usr/bin/grep \
   --db ./triage_out/program.db \
   --tokenizer cl100k
@@ -702,7 +706,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan|arch] [--format json|
 | Subcommand | Purpose | Output / behavior |
 |---|---|---|
 | `extract <binary> --db <path>` | Run `zword` (or a `--fixture`), normalize extraction, compute graph analysis, and persist tokenizer/template metadata in SQLite `meta`. | Writes SQLite tables `meta`, `nodes`, `edges`, and `bodies`. |
-| `build <binary> --budget <tokens> --out <dir>` | Run extract → graph → plan → render. | Writes `graph.json`, `plan.json`, and `prompt-001.md` (or `prompt-001.md` … `prompt-NNN.md` plus `prompt-reduce.md` in map-reduce mode). |
+| `build <binary> --budget <tokens> --out <dir>` | Run extract → graph → plan → render. | Writes `graph.json`, `plan.json`, and `prompt-001.md` (or `prompt-001.md` … `prompt-NNN.md` plus `prompt-reduce.md` in map-reduce mode), plus `arch.json` when `--style arch`. |
 | `inspect --db <path>` | Reload an extraction DB and analyze it with the selected tokenizer. | Prints `total_nodes`, `functions`, `app`, `library`, `thunk`, `stub`, `crt`, `data`, `edges`, `sccs`, `cyclic_sccs`, and `app_node_tokens`. |
 | `check-citations --db <path> --input <file\|->` | Extract canonical IDs from a file or stdin and check them against `nodes`. | Prints sorted JSON with `valid`, `missing`, and `counts`; exits non-zero if any ID is missing. |
 | `pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file>` | Validate leaf summary JSON files for a map-reduce plan, verify citations against SQLite, fence summaries as untrusted data, and substitute them into the reduce prompt. | Writes the packed reduce prompt to `--out`; prints token count/budget/tokenizer summary. Fails on schema/extra/missing/mismatched files or missing citations unless allowed. |
@@ -713,7 +717,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan|arch] [--format json|
 | Option | Commands | Values / default | Notes |
 |---|---|---|---|
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
-| `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
+| `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, prompt Markdown files, and `arch.json` when `--style arch`. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
 | `--style <style>` | `build` | `code` (default), `spec`, `hybrid`, `mini`, `arch` | Matches `build --help`. `code` preserves the raw auditable highest-fidelity code/digest prompt; `spec` emits one compact deterministic interface/behavioral prompt with no function bodies (cannot be combined with `--mode map-reduce`); `hybrid` prepends the compact spec summary to the budgeted code/digest prompt (header tokens are reserved from `--budget`); `mini` emits a lossless minified/aliased `code` prompt with a canonical-ID legend and explicit unreachable accounting (cannot be combined with `--mode map-reduce`); `arch` emits a compact deterministic architectural triage/security blueprint prompt plus `arch.json` (cannot be combined with `--mode map-reduce`). Recorded in `plan.json` and prompt headers. |
 | `--keep-unreachable` | `build` (`--style mini`) | Off by default | With `--style mini`, keep all `app` functions instead of omitting statically unreachable ones. Omitted IDs and `omitted_unreachable_count` are recorded in `plan.json` (`mini`); use this when indirect calls, signal handlers, `atexit` handlers, or `.init_array` callbacks may matter. |
@@ -772,9 +776,9 @@ Flag values match `program2prompt build --help`: `--style code|spec|hybrid|mini|
 (`code` is the default).
 
 - **`code`** (default): Highest fidelity for exact reconstruction and deep
-  analysis. The v0.5.0-style canonical prompt with budgeted function
-  bodies/digests, edges, key strings, imports, and optional constant matches.
-  Kept as the raw auditable baseline.
+  analysis. The canonical budgeted prompt with function bodies/digests,
+  edges, key strings, imports, and optional constant matches. Kept as the raw
+  auditable baseline.
 - **`mini`**: Deterministic lossless minified/aliased `code`: a compact alias
   legend keeps every full canonical ID (`f1=fn:0x...`, `i1=imp:...`,
   `s1=str:0x...`, `g1=glb:0x...`) so `check-citations` still passes, repeated
@@ -883,8 +887,9 @@ binary and were not added as separate styles.
 **Post-integration verification (v0.7.0, no LLM trials rerun):** fresh-store
 extraction/build runs produced byte-identical `graph.json`, `plan.json`,
 `arch.json` (when applicable), and `prompt-001.md` for every listed style on
-both `/usr/bin/grep` and `binary_A_stripped`, and `check-citations` reported
-`rc=0` with `missing=0` on every prompt:
+both `/usr/bin/grep` (`--budget 1000000`, full mode) and `binary_A_stripped`
+(`--budget 16000`), and `check-citations` reported `rc=0` with `missing=0` on
+every prompt:
 
 | Binary | Style | Tokens (`cl100k`) | Notes |
 | :--- | :--- | ---: | :--- |
@@ -966,16 +971,22 @@ guarantee.
   `import_groups`, `key_string_ids`, `edges`, `edge_stubs`, `top_edges`, and
   `hub_node_ids`.
 - **`prompt-001.md` / `prompt-NNN.md` / `prompt-reduce.md`** — canonical
-  Markdown rendered from the plan and pinned prompt template. Headers record
-  binary hash/name, `zword` version, signature-db hash and provenance
-  (`none` / `inferred` / `libsig`), tokenizer name/version,
-  prompt-template version/SHA-256, mode, style (`code` / `spec` / `hybrid` /
-  `mini` / `arch`), token budget (and `leaf_budget` / `reduce_budget` in
-  `prompt-reduce.md`),
-  estimated tokens, a
-  concise `- pruning:` accounting line, optional `## Sink paths` records before
-  function bodies, optional `## Constant matches (heuristic indicators)`
-  records, and step ID/title.
+  Markdown rendered from the plan and pinned prompt template. For
+  `code`/`spec`/`hybrid`, the Handlebars header records binary hash/name,
+  `zword` version, signature-db hash and provenance (`none` / `inferred` /
+  `libsig`), tokenizer name/version, prompt-template version/SHA-256, mode,
+  style, token budget (and `leaf_budget` / `reduce_budget` in
+  `prompt-reduce.md`), estimated tokens, a concise `- pruning:` accounting
+  line, optional `## Sink paths` records before function bodies, optional
+  `## Constant matches (heuristic indicators)` records, and step ID/title.
+  `mini` uses a dedicated header with binary hash/name, `zword` version,
+  tokenizer, budget, prompt-template version/SHA-256, style, kept/omitted
+  counts, the unreachable notice, alias legend, assumes legend, and fenced
+  bodies. `arch` uses a dedicated compact header/title with binary name,
+  short SHA-256, function counts, style, and tool/template metadata, followed
+  by role tags, capabilities, trust boundaries, and the subsystem blueprint
+  (full structured facts and full binary hash live in `arch.json` and
+  `plan.json`).
 - **`pack-reduce` output** — the rendered reduce prompt with every
   `<leaf_summary step_id="...">` slot replaced in canonical order by an escaped
   `<untrusted_text kind="leaf_summary" id="...">` fence containing the
@@ -1044,9 +1055,9 @@ Run the project checks:
 
 ```bash
 cargo fmt --check
-cargo clippy -- -D warnings
-cargo test
-cargo build --offline
+cargo clippy --locked -- -D warnings
+cargo test --locked
+cargo build --locked --offline
 ```
 
 - `cargo test` covers deterministic double-run hashing, `--jobs` equivalence,
@@ -1073,8 +1084,9 @@ cargo build --offline
 - `cargo build --offline` verifies the pinned dependency set builds without
   network access once Cargo's dependency cache is populated; runtime BPE
   vocabulary loading uses embedded tables with zero network downloads.
-- CI runs `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test`
-  on pushes and pull requests.
+- CI runs `cargo fmt --check`, `cargo clippy --locked -- -D warnings`,
+  `cargo test --locked`, and `cargo build --locked --offline` on pushes and
+  pull requests.
 
 ## Contributing
 
