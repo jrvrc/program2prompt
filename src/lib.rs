@@ -1,3 +1,4 @@
+pub mod arch;
 pub mod citations;
 pub mod cli;
 pub mod constants;

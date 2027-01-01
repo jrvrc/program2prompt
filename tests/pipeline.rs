@@ -3601,3 +3601,325 @@ fn spec_style_parses_elf_option_table_derives_headers_escapes_and_is_determinist
     assert!(!broken_prompt.contains("binary_bytes_struct"));
     assert!(broken_prompt.contains("<stdlib.h>: \"getenv\""));
 }
+
+#[test]
+fn prompt_style_arch_emits_json_escapes_negatives_and_is_deterministic() {
+    let temp = TempDir::new().unwrap();
+    let input = temp.path().join("arch<untrusted_text>\"bin");
+    fs::write(&input, "synthetic-arch-binary").unwrap();
+    let fixture = temp.path().join("arch.json.fixture");
+    let fixture_json = serde_json::json!({
+        "schema_version": 1,
+        "zword_version": "recorded-0.2.6",
+        "sig_db_sha256": "",
+        "functions": [
+            {
+                "id": "fn:0x401000",
+                "name": "main</untrusted_text>\"",
+                "address": 4198400u64,
+                "entry": true,
+                "status": "partial",
+                "body": "int main(void) {\n    return worker_fs() + worker_io();\n}\n"
+            },
+            {
+                "id": "fn:0x401200",
+                "name": "worker_fs",
+                "address": 4198912u64,
+                "entry": false,
+                "status": "complete",
+                "body": "int worker_fs(void) { return 0; }\n"
+            },
+            {
+                "id": "fn:0x401300",
+                "name": "worker_io",
+                "address": 4199168u64,
+                "entry": false,
+                "status": "complete",
+                "body": "int worker_io(void) { return 0; }\n"
+            },
+            {
+                "id": "fn:0x401100",
+                "name": "orphan",
+                "address": 4198656u64,
+                "entry": false,
+                "status": "complete",
+                "body": "int orphan(void) { return 0; }\n"
+            }
+        ],
+        "imports": [
+            {"id": "imp:getopt_long", "name": "getopt_long", "category": "env"},
+            {"id": "imp:getenv", "name": "getenv", "category": "env"},
+            {"id": "imp:fork", "name": "fork", "category": "process"},
+            {"id": "imp:signal", "name": "signal", "category": "signals"},
+            {"id": "imp:stat", "name": "stat", "category": "filesystem"},
+            {"id": "imp:opendir", "name": "opendir", "category": "filesystem"},
+            {"id": "imp:fgets", "name": "fgets", "category": "io"},
+            {"id": "imp:puts", "name": "puts", "category": "io"}
+        ],
+        "strings": [
+            {"id": "str:0x402000", "value": "Usage: sample [OPTIONS]"},
+            {"id": "str:0x402020", "value": "XFORM_CONFIG"}
+        ],
+        "globals": [],
+        "edges": [
+            {"from": "fn:0x401000", "to": "fn:0x401200", "kind": "call"},
+            {"from": "fn:0x401000", "to": "fn:0x401300", "kind": "call"},
+            {"from": "fn:0x401000", "to": "imp:getopt_long", "kind": "call"},
+            {"from": "fn:0x401000", "to": "imp:getenv", "kind": "call"},
+            {"from": "fn:0x401000", "to": "imp:fork", "kind": "call"},
+            {"from": "fn:0x401000", "to": "imp:signal", "kind": "call"},
+            {"from": "fn:0x401000", "to": "str:0x402000", "kind": "string"},
+            {"from": "fn:0x401000", "to": "str:0x402020", "kind": "string"},
+            {"from": "fn:0x401200", "to": "imp:stat", "kind": "call"},
+            {"from": "fn:0x401200", "to": "imp:opendir", "kind": "call"},
+            {"from": "fn:0x401300", "to": "imp:fgets", "kind": "call"},
+            {"from": "fn:0x401300", "to": "imp:puts", "kind": "call"}
+        ],
+        "constant_matches": [{
+            "kind": "constant_match",
+            "algorithm": "crc32_ieee_802_3",
+            "label": "CRC-32 polynomial constant indicator (IEEE 802.3; bit-order/reflection (refin/refout), init, and xorout are NOT proven by this match alone)",
+            "constant": "0xedb88320",
+            "byte_order": "le",
+            "offset": 9120,
+            "virtual_address": 9120,
+            "section": ".rodata",
+            "provenance": "binary_bytes_pattern",
+            "heuristic": true
+        }]
+    });
+    fs::write(
+        &fixture,
+        serde_json::to_string_pretty(&fixture_json).unwrap(),
+    )
+    .unwrap();
+
+    for suffix in ["a", "b"] {
+        let out = temp.path().join(format!("arch-{suffix}"));
+        let output =
+            run_build_with_extra_args(&input, &fixture, 100_000, &["--style", "arch"], &out);
+        assert_success(&output);
+    }
+    let first = temp.path().join("arch-a");
+    let second = temp.path().join("arch-b");
+    for name in ["graph.json", "plan.json", "arch.json", "prompt-001.md"] {
+        assert_eq!(
+            sha256_hex(&read(&first.join(name))),
+            sha256_hex(&read(&second.join(name))),
+            "{name} differs between fresh-store arch runs"
+        );
+    }
+    let plan: Plan =
+        serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan.style, "arch");
+    assert_eq!(plan.tool.prompt_template_version, "7");
+    let arch_prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
+    assert!(arch_prompt.contains("- style: `arch`"));
+    assert!(arch_prompt.contains("## 1. Role tags"));
+    assert!(arch_prompt.contains("## 2. Capabilities"));
+    assert!(arch_prompt.contains("## 3. Trust boundaries & blast radius"));
+    assert!(arch_prompt.contains("## 4. Blueprint"));
+    assert!(arch_prompt.contains("flowchart LR"));
+    assert!(arch_prompt.contains("no static network imports present (0/8 omitted)"));
+    assert!(arch_prompt.contains("no static dynamic-loading imports present (0/8 omitted)"));
+    assert!(arch_prompt.contains("raw syscalls/indirect calls cannot be excluded"));
+    assert!(!arch_prompt.contains("no network"));
+    assert!(arch_prompt.contains(
+        "bit-order/reflection (refin/refout), init, and xorout are NOT proven by this match alone"
+    ));
+    assert!(arch_prompt.contains("arch\\u003cuntrusted_text\\u003e\\\"bin"));
+    assert!(!arch_prompt.contains("arch<untrusted_text>\"bin"));
+    assert!(!arch_prompt.contains(temp.path().to_string_lossy().as_ref()));
+
+    let arch: program2prompt::arch::Arch =
+        serde_json::from_str(&fs::read_to_string(first.join("arch.json")).unwrap()).unwrap();
+    let tags: BTreeSet<&str> = arch
+        .archetype_tags
+        .iter()
+        .map(|tag| tag.tag.as_str())
+        .collect();
+    for expected in [
+        "cli_tool",
+        "env_configurable",
+        "filesystem_walker",
+        "process_launcher",
+        "signal_aware",
+        "standard_checksum_or_crypto_indicator",
+        "stream_filter",
+    ] {
+        assert!(tags.contains(expected), "missing tag {expected}");
+    }
+    assert_eq!(
+        arch.capabilities["crc32_constant_indicator"].provenance,
+        "heuristic_constant"
+    );
+    assert!(arch.trust_boundaries.negative_facts.iter().any(|fact| {
+        fact.category == "network" && fact.fact == "no static network imports present (0/8 omitted)"
+    }));
+    assert!(arch.trust_boundaries.negative_facts.iter().any(|fact| {
+        fact.category == "dynamic_loading"
+            && fact.fact == "no static dynamic-loading imports present (0/8 omitted)"
+    }));
+    let items: BTreeMap<&str, &program2prompt::arch::SubsystemItem> = arch
+        .subsystems
+        .subsystems
+        .iter()
+        .map(|item| (item.name.as_str(), item))
+        .collect();
+    assert_eq!(
+        items["unreachable_or_indirect"].function_ids,
+        vec!["fn:0x401100".to_string()]
+    );
+    assert!(items["unreachable_or_indirect"].reachable_function_count == 0);
+    assert!(items.contains_key("filesystem"));
+    assert!(items.contains_key("io_stream"));
+    assert!(items.contains_key("process_signals"));
+    assert!(arch.subsystems.mermaid_emitted);
+    assert!(arch.subsystems.mermaid.contains("flowchart LR"));
+
+    let db_path = temp.path().join("arch.db");
+    let output = Command::new(binary_path())
+        .arg("extract")
+        .arg(&input)
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--fixture")
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let output = Command::new(binary_path())
+        .arg("check-citations")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--input")
+        .arg(first.join("prompt-001.md"))
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let report: CitationReport = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report.missing.is_empty());
+    assert!(report.counts.valid > 0);
+    assert_eq!(report.counts.missing, 0);
+
+    // Single meaningful subsystem omits Mermaid.
+    let small_out = temp.path().join("arch-small");
+    let output = run_build_with_extra_args(
+        &input,
+        &fixture_path("small.json"),
+        100_000,
+        &["--style", "arch"],
+        &small_out,
+    );
+    assert_success(&output);
+    let small_prompt = fs::read_to_string(small_out.join("prompt-001.md")).unwrap();
+    assert!(small_prompt
+        .contains("Mermaid diagram omitted (<2 meaningful reachable non-core subsystems)"));
+    assert!(!small_prompt.contains("```mermaid"));
+}
+
+#[test]
+fn diff_arch_command_reports_json_text_and_exit_code() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-arch-diff-binary");
+    let fixture = fixture_path("small.json");
+    let out = temp.path().join("arch");
+    let output = run_build_with_extra_args(&input, &fixture, 100_000, &["--style", "arch"], &out);
+    assert_success(&output);
+    let arch_path = out.join("arch.json");
+    let original: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&arch_path).unwrap()).unwrap();
+    let mut modified = original.clone();
+    if let Some(capabilities) = modified["capabilities"].as_object_mut() {
+        capabilities.remove("line_stream_io");
+    }
+    modified["archetype_tags"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "tag": "network_client",
+            "rule_id": "TAG-ROLE-006",
+            "description": "Network client socket/name-resolution import present",
+            "evidence": ["imp:connect"]
+        }));
+    modified["trust_boundaries"]["side_effects"]["network"]["status"] =
+        serde_json::json!("unknown_omitted");
+    if let Some(first_sub) = modified["subsystems"]["subsystems"]
+        .as_array_mut()
+        .and_then(|items| items.first_mut())
+    {
+        let count = first_sub["function_count"].as_u64().unwrap_or(0);
+        first_sub["function_count"] = serde_json::json!(count + 2);
+    }
+    modified["subsystems"]["inter_subsystem_edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"from": "io_stream", "to": "core_or_misc", "count": 3}));
+    let modified_path = temp.path().join("arch-modified.json");
+    fs::write(
+        &modified_path,
+        serde_json::to_string_pretty(&modified).unwrap() + "\n",
+    )
+    .unwrap();
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(&arch_path)
+        .arg(&modified_path)
+        .arg("--format")
+        .arg("json")
+        .arg("--exit-code")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let diff: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(diff["kind"], "arch");
+    assert_eq!(diff["identical"], false);
+    assert!(diff["archetypes"]["added"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tag| tag == "network_client"));
+    assert!(diff["capabilities"]["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name == "line_stream_io"));
+    assert!(diff["trust_boundaries"]["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|key| key == "side_effects.network"));
+    assert_eq!(diff["subsystems"]["edges_added"][0]["count"], 3);
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(&arch_path)
+        .arg(&arch_path)
+        .arg("--format")
+        .arg("text")
+        .arg("--exit-code")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "arch diff: identical\n");
+
+    let output = Command::new(binary_path())
+        .arg("diff")
+        .arg(&arch_path)
+        .arg(&modified_path)
+        .arg("--kind")
+        .arg("arch")
+        .arg("--format")
+        .arg("text")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("arch diff: changed"));
+    assert!(text.contains("+ network_client"));
+    assert!(text.contains("- line_stream_io"));
+    assert!(text.contains("~ side_effects.network: absent_verified -> unknown_omitted"));
+    assert!(text.contains("+ edge io_stream -> core_or_misc (3)"));
+}

@@ -56,6 +56,7 @@ enum BuildStyleArg {
     Spec,
     Hybrid,
     Mini,
+    Arch,
 }
 
 impl From<BuildStyleArg> for plan::PromptStyle {
@@ -65,6 +66,7 @@ impl From<BuildStyleArg> for plan::PromptStyle {
             BuildStyleArg::Spec => plan::PromptStyle::Spec,
             BuildStyleArg::Hybrid => plan::PromptStyle::Hybrid,
             BuildStyleArg::Mini => plan::PromptStyle::Mini,
+            BuildStyleArg::Arch => plan::PromptStyle::Arch,
         }
     }
 }
@@ -91,6 +93,7 @@ enum DiffKindArg {
     Auto,
     Graph,
     Plan,
+    Arch,
 }
 
 impl DiffKindArg {
@@ -99,6 +102,7 @@ impl DiffKindArg {
             DiffKindArg::Auto => None,
             DiffKindArg::Graph => Some(diff::DiffKind::Graph),
             DiffKindArg::Plan => Some(diff::DiffKind::Plan),
+            DiffKindArg::Arch => Some(diff::DiffKind::Arch),
         }
     }
 }
@@ -235,11 +239,11 @@ enum Commands {
         #[arg(long = "reduce-budget")]
         reduce_budget: Option<usize>,
     },
-    /// Compare two graph.json or plan.json artifacts deterministically.
+    /// Compare two graph.json, plan.json, or arch.json artifacts deterministically.
     Diff {
         left: PathBuf,
         right: PathBuf,
-        /// Artifact kind: auto, graph, or plan.
+        /// Artifact kind: auto, graph, plan, or arch.
         #[arg(long, value_enum, default_value_t = DiffKindArg::Auto)]
         kind: DiffKindArg,
         /// Output format: json or text.
@@ -371,6 +375,10 @@ fn run_build(
         .with_context(|| format!("failed to create output directory {}", out_dir.display()))?;
     write_json(&out_dir.join("graph.json"), &graph)?;
     write_json(&out_dir.join("plan.json"), &plan)?;
+    if plan.style == "arch" {
+        let arch = crate::arch::build_arch(&graph, &bodies, &plan);
+        write_json(&out_dir.join("arch.json"), &arch)?;
+    }
     for prompt in &prompts {
         write_file(&out_dir.join(&prompt.file_name), prompt.markdown.as_bytes())?;
     }

@@ -14,7 +14,8 @@ function, import, string, and global seeds, prioritizes sensitive-API paths
 with explicit pruning accounting, collapses recursion into a Tarjan SCC
 condensation DAG, lifts compact deterministic specs (`--style spec|hybrid`),
 a lossless minified/aliased code style (`--style mini`) with explicit
-unreachable-function accounting,
+unreachable-function accounting, a compact architectural triage/security
+blueprint (`--style arch` with canonical `arch.json`),
 recovers `zword`'s 256-byte-truncated strings from read-only ELF bytes, scans
 read-only bytes for published-standard constants, packs prompts with
 selectable tokenizers, fences adversarial binary text, diffs canonical
@@ -589,11 +590,14 @@ correct.
 
 ### Workflow 5: Canonical Artifact Diffing (`diff`)
 
-Compare two `graph.json` or two `plan.json` files deterministically. Auto
-detection is the default; `--kind graph|plan` can force the artifact type.
-Output defaults to JSON; use `--format text` for a human-readable diff. By
-default the command exits `0` when the diff runs cleanly; pass `--exit-code` to
-exit `1` when differences exist and `0` when identical.
+Compare two `graph.json`, `plan.json`, or `arch.json` files deterministically.
+Auto detection is the default; `--kind graph|plan|arch` can force the artifact
+type. Output defaults to JSON; use `--format text` for a human-readable diff.
+For `arch.json`, the diff reports added/removed role tags, added/removed/
+changed capabilities, trust-boundary status changes, and subsystem
+count/edge changes. By default the command exits `0` when the diff runs
+cleanly; pass `--exit-code` to exit `1` when differences exist and `0` when
+identical.
 
 ```bash
 # Compare skeleton plans from two budgets; exit non-zero if they differ
@@ -611,6 +615,10 @@ program2prompt diff \
   ./unfocused_out/plan.json \
   ./focused_out/plan.json \
   --format text
+
+# Compare architectural blueprints (auto-detected or --kind arch)
+program2prompt diff ./left/arch.json ./right/arch.json \
+  --kind arch --format text --exit-code
 ```
 
 A real `/usr/bin/grep` budget diff (`4000` vs `8000`) with `--format text`
@@ -680,11 +688,11 @@ regression tests cover invalid `--sig-db` inputs.
 
 ```text
 program2prompt extract <binary> --db <path> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
-program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--style code|spec|hybrid|mini] [--keep-unreachable] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
+program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--style code|spec|hybrid|mini|arch] [--keep-unreachable] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k] [--fixture <json>]
 program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]
 program2prompt check-citations --db <path> --input <file|->
 program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget] [--reduce-budget <tokens>]
-program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text] [--exit-code]
+program2prompt diff <left> <right> [--kind auto|graph|plan|arch] [--format json|text] [--exit-code]
 ```
 
 ### Subcommands
@@ -696,7 +704,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `inspect --db <path>` | Reload an extraction DB and analyze it with the selected tokenizer. | Prints `total_nodes`, `functions`, `app`, `library`, `thunk`, `stub`, `crt`, `data`, `edges`, `sccs`, `cyclic_sccs`, and `app_node_tokens`. |
 | `check-citations --db <path> --input <file\|->` | Extract canonical IDs from a file or stdin and check them against `nodes`. | Prints sorted JSON with `valid`, `missing`, and `counts`; exits non-zero if any ID is missing. |
 | `pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file>` | Validate leaf summary JSON files for a map-reduce plan, verify citations against SQLite, fence summaries as untrusted data, and substitute them into the reduce prompt. | Writes the packed reduce prompt to `--out`; prints token count/budget/tokenizer summary. Fails on schema/extra/missing/mismatched files or missing citations unless allowed. |
-| `diff <left> <right>` | Deterministically compare two `graph.json` or two `plan.json` artifacts. | Prints JSON (default) or text diff; with `--exit-code`, exits `1` when differences are present and `0` when identical. |
+| `diff <left> <right>` | Deterministically compare two `graph.json`, `plan.json`, or `arch.json` artifacts. | Prints JSON (default) or text diff; with `--exit-code`, exits `1` when differences are present and `0` when identical. |
 
 ### Options
 
@@ -705,13 +713,13 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 | `--budget <tokens>` | `build` | Required token budget | Hard token budget enforced by the selected planner mode and recorded in `plan.json` and prompt headers. |
 | `--out <dir>` | `build` | Required directory | Created if missing; receives `graph.json`, `plan.json`, and prompt Markdown files. |
 | `--mode <mode>` | `build` | `auto` (default), `full`, `slice`, `skeleton`, `map-reduce` | `auto`: full if the whole app graph fits, else slice when seeds exist, else skeleton. `slice` requires at least one `--seed`. |
-| `--style <style>` | `build` | `code` (default), `spec`, `hybrid`, `mini` | Matches `build --help`. `code` preserves the raw auditable highest-fidelity code/digest prompt; `spec` emits one compact deterministic interface/behavioral prompt with no function bodies (cannot be combined with `--mode map-reduce`); `hybrid` prepends the compact spec summary to the budgeted code/digest prompt (header tokens are reserved from `--budget`); `mini` emits a lossless minified/aliased `code` prompt with a canonical-ID legend and explicit unreachable accounting (cannot be combined with `--mode map-reduce`). Recorded in `plan.json` and prompt headers. |
+| `--style <style>` | `build` | `code` (default), `spec`, `hybrid`, `mini`, `arch` | Matches `build --help`. `code` preserves the raw auditable highest-fidelity code/digest prompt; `spec` emits one compact deterministic interface/behavioral prompt with no function bodies (cannot be combined with `--mode map-reduce`); `hybrid` prepends the compact spec summary to the budgeted code/digest prompt (header tokens are reserved from `--budget`); `mini` emits a lossless minified/aliased `code` prompt with a canonical-ID legend and explicit unreachable accounting (cannot be combined with `--mode map-reduce`); `arch` emits a compact deterministic architectural triage/security blueprint prompt plus `arch.json` (cannot be combined with `--mode map-reduce`). Recorded in `plan.json` and prompt headers. |
 | `--keep-unreachable` | `build` (`--style mini`) | Off by default | With `--style mini`, keep all `app` functions instead of omitting statically unreachable ones. Omitted IDs and `omitted_unreachable_count` are recorded in `plan.json` (`mini`); use this when indirect calls, signal handlers, `atexit` handlers, or `.init_array` callbacks may matter. |
 | `--seed <entry\|id>` | `build` | Repeatable | Accepts `entry`, app function IDs (`fn:0x...`), `crt` entrypoints with an `entry_callback` to an app function, and `imp:*`/`str:*`/`glb:*` node IDs. Non-app seeds resolve to direct app referencers (plus one hop through `thunk` for `imp:*`); unknown/unreferenced seeds fail. Requested/resolved seeds are canonicalized and sorted in `plan.json`. |
 | `--direction <dir>` | `build` | `forward` (default), `backward`, `both` | `forward` expands outgoing call/callback edges from resolved seeds; `backward` expands incoming caller edges (including `entry_callback` and through thunks); `both` expands both. Recorded in `plan.json`. |
 | `--focus-category <cat>` | `build` | Repeatable; import categories | Prioritize functions on shortest paths to imports in the category during `slice`/`skeleton` body allocation. Valid values: `filesystem`, `io`, `process`, `network`, `memory`, `strings`, `env`, `crypto`, `signals`, `concurrency`, `runtime`, `other`. |
 | `--sink <id>` | `build` | Repeatable; existing node ID | Prioritize functions on shortest paths to explicitly matching sink nodes during `slice`/`skeleton` body allocation. Unknown IDs fail. |
-| `--kind <kind>` | `diff` | `auto` (default), `graph`, `plan` | Auto-detects graph vs plan JSON artifacts; forcing `--kind` parses both files as that type. |
+| `--kind <kind>` | `diff` | `auto` (default), `graph`, `plan`, `arch` | Auto-detects graph, plan, or arch JSON artifacts; forcing `--kind` parses both files as that type. |
 | `--format <format>` | `diff` | `json` (default), `text` | Deterministic canonical JSON or human-readable text output. |
 | `--exit-code` | `diff` | Off by default | Exit `1` when differences are present and `0` when identical; without it `diff` exits `0` after reporting. |
 | `--allow-missing-citations` | `pack-reduce` | Off by default | Record unknown citations in the packed prompt warnings section instead of failing. |
@@ -758,7 +766,7 @@ program2prompt diff <left> <right> [--kind auto|graph|plan] [--format json|text]
 
 ### Prompt Styles
 
-Flag values match `program2prompt build --help`: `--style code|spec|hybrid|mini`
+Flag values match `program2prompt build --help`: `--style code|spec|hybrid|mini|arch`
 (`code` is the default).
 
 - **`code`** (default): Highest fidelity for exact reconstruction and deep
@@ -781,6 +789,27 @@ Flag values match `program2prompt build --help`: `--style code|spec|hybrid|mini`
   statically. Pass `--keep-unreachable` to retain all app functions. All
   names, literals, and bodies use the same escaping and balanced
   `<untrusted_text>` fences.
+- **`arch`**: Compact deterministic architectural triage/security/diff
+  blueprint (zero LLM calls; not with `--mode map-reduce`) that also writes
+  canonical `arch.json` sorted deterministically. It emits (1) small
+  self-owned structural role tags citing rule IDs and canonical ID evidence,
+  (2) composable capability predicates over imports + reachability + standard
+  constant indicators + interface signals (preserving
+  `included`/`budget_starved`/`unreachable_from_entry` when sink records
+  apply, with the neutral CRC-32 parameter caveat), (3) trust boundaries and
+  blast radius mapping input surfaces to side-effect categories with
+  **strictly static negative facts** only when the import inventory is
+  complete (“no static network imports present (0/N omitted)”, “no static
+  dynamic-loading imports present (0/N omitted)”) and an explicit note that
+  raw `syscall`/indirect calls cannot be excluded, plus partial ratios, and
+  (4) a deterministic subsystem blueprint using direct import-sink affinity
+  plus 1–2 hop transitive call/body-reference propagation with canonical-ID
+  tie-breaks. Reachable `core_or_misc` is kept separate from
+  `unreachable_or_indirect` boilerplate; a sanitized Mermaid `flowchart LR`
+  is emitted only when at least two meaningful reachable non-core subsystems
+  exist. Binary-derived labels are escaped as untrusted data and Mermaid
+  labels use an allow-list sanitizer. `arch.json` records the same
+  structured facts for deterministic `diff --kind arch`.
 - **`spec`**: Compact deterministic interface/behavioral prompt (~5× smaller,
   zero LLM calls; not with `--mode map-reduce`), derived from the graph +
   bodies + bounded read-only ELF64 bytes. It lifts CLI options/usage
@@ -851,8 +880,20 @@ stripped only for compilation.
   Canonical node IDs use
   `fn:0x...`, `imp:...`, `str:0x...`, and `glb:0x...`; noise categories include
   `app`, `library`, `thunk`, `stub`, `crt`, and `data`.
+- **`arch.json`** — emitted when `--style arch` alongside `graph.json` and
+  `plan.json`. Contains `schema_version`, `layer: "arch"`, `untrusted_notice`,
+  `binary`, `tool` (pinned `zword`/tokenizer/prompt-template versions and
+  template SHA-256), `archetype_tags` (tag, rule ID, description, canonical
+  evidence IDs), `capabilities` (predicate rule, description, provenance,
+  reachability + detail counts, evidence, constant matches), `trust_boundaries`
+  (`untrusted_inputs`, `side_effects`, `negative_facts`, import inventory,
+  function-status/partial ratios), and `subsystems` (method, direct choices,
+  propagation records with hop/via IDs, subsystem items with
+  reachable/unreachable counts and canonical function IDs, inter-subsystem
+  edges, sanitized Mermaid text and emission flag, summary). Ordering is
+  canonical (BTreeMap/canonical IDs).
 - **`plan.json`** — `schema_version`, `mode`, `style` (`code` / `spec` /
-  `hybrid` / `mini`), optional `mini` accounting (`keep_unreachable`,
+  `hybrid` / `mini` / `arch`), optional `mini` accounting (`keep_unreachable`,
   `total_app_functions`, `kept_functions`, `omitted_unreachable_count`,
   `kept_function_ids`, `omitted_unreachable_ids`), `binary`, `tool` (including
   `sig_db_sha256` and `sig_db_provenance`), `budget`,
@@ -884,7 +925,8 @@ stripped only for compilation.
   binary hash/name, `zword` version, signature-db hash and provenance
   (`none` / `inferred` / `libsig`), tokenizer name/version,
   prompt-template version/SHA-256, mode, style (`code` / `spec` / `hybrid` /
-  `mini`), token budget (and `leaf_budget` / `reduce_budget` in `prompt-reduce.md`),
+  `mini` / `arch`), token budget (and `leaf_budget` / `reduce_budget` in
+  `prompt-reduce.md`),
   estimated tokens, a
   concise `- pruning:` accounting line, optional `## Sink paths` records before
   function bodies, optional `## Constant matches (heuristic indicators)`
@@ -979,8 +1021,10 @@ cargo build --offline
   `pack-reduce` schema/citation/fencing/budget validation and determinism,
   `mini` alias legend/cast-safety/unreachable accounting/escaping and
   `--keep-unreachable`, `spec` ELF64 option-table parsing/required-header
-  derivation/malformed-table handling, tokenizer metadata consistency, and
-  citation-check reports.
+  derivation/malformed-table handling, `arch` role/capability/trust-boundary/
+  subsystem separation, Mermaid gating, static-only negative wording,
+  Mermaid-label sanitization, `arch` diff JSON/text/`--exit-code`, tokenizer
+  metadata consistency, and citation-check reports.
 - `cargo build --offline` verifies the pinned dependency set builds without
   network access once Cargo's dependency cache is populated; runtime BPE
   vocabulary loading uses embedded tables with zero network downloads.

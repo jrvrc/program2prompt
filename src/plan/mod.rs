@@ -284,6 +284,7 @@ pub enum PromptStyle {
     Spec,
     Hybrid,
     Mini,
+    Arch,
 }
 
 impl PromptStyle {
@@ -293,6 +294,7 @@ impl PromptStyle {
             PromptStyle::Spec => "spec",
             PromptStyle::Hybrid => "hybrid",
             PromptStyle::Mini => "mini",
+            PromptStyle::Arch => "arch",
         }
     }
 
@@ -301,6 +303,7 @@ impl PromptStyle {
             "spec" => PromptStyle::Spec,
             "hybrid" => PromptStyle::Hybrid,
             "mini" => PromptStyle::Mini,
+            "arch" => PromptStyle::Arch,
             _ => PromptStyle::Code,
         }
     }
@@ -1511,8 +1514,10 @@ pub fn build_plan_with_options_and_elf(
     let requested_mode = options.mode;
     let direction = options.direction;
     let style = options.style;
-    if matches!(style, PromptStyle::Spec | PromptStyle::Mini)
-        && requested_mode == PlanMode::MapReduce
+    if matches!(
+        style,
+        PromptStyle::Spec | PromptStyle::Mini | PromptStyle::Arch
+    ) && requested_mode == PlanMode::MapReduce
     {
         bail!(
             "--style {} cannot be combined with --mode map-reduce",
@@ -1685,6 +1690,15 @@ fn apply_style_token_estimates(
         }
         PromptStyle::Mini => {
             let rendered = crate::mini::render_prompt(graph, bodies, plan);
+            let estimate = tokenizer.count_tokens(&rendered);
+            if let Some(step) = plan.steps.first_mut() {
+                step.estimated_tokens = estimate;
+            }
+            plan.estimated_tokens = estimate;
+        }
+        PromptStyle::Arch => {
+            let arch = crate::arch::build_arch(graph, bodies, plan);
+            let rendered = crate::arch::render_prompt(&arch);
             let estimate = tokenizer.count_tokens(&rendered);
             if let Some(step) = plan.steps.first_mut() {
                 step.estimated_tokens = estimate;

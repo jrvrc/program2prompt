@@ -678,7 +678,7 @@ fn build_step_context(
         && plan.pruning.edges_omitted == 0
         && plan.pruning.matching_sink_xrefs_omitted == 0;
     let spec_body = match style {
-        PromptStyle::Code | PromptStyle::Mini => String::new(),
+        PromptStyle::Code | PromptStyle::Mini | PromptStyle::Arch => String::new(),
         PromptStyle::Spec | PromptStyle::Hybrid => {
             crate::spec::render_spec_body_with_elf(graph, bodies, allow_negative_facts, elf)
         }
@@ -799,22 +799,30 @@ pub fn render_plan_with_elf(
     tokenizer: &dyn Tokenizer,
     elf: Option<&ElfImage>,
 ) -> Result<Vec<RenderedPrompt>> {
-    if PromptStyle::parse(&plan.style) == PromptStyle::Mini {
-        let markdown = crate::mini::render_prompt(graph, bodies, plan);
-        let token_count = tokenizer.count_tokens(&markdown);
-        let sha256 = sha256_hex(markdown.as_bytes());
-        let step_id = plan
-            .steps
-            .first()
-            .map(|step| step.step_id.clone())
-            .unwrap_or_else(|| "001".to_string());
-        return Ok(vec![RenderedPrompt {
-            step_id: step_id.clone(),
-            file_name: format!("prompt-{step_id}.md"),
-            markdown,
-            token_count,
-            sha256,
-        }]);
+    match PromptStyle::parse(&plan.style) {
+        PromptStyle::Mini | PromptStyle::Arch => {
+            let markdown = if PromptStyle::parse(&plan.style) == PromptStyle::Mini {
+                crate::mini::render_prompt(graph, bodies, plan)
+            } else {
+                let arch = crate::arch::build_arch(graph, bodies, plan);
+                crate::arch::render_prompt(&arch)
+            };
+            let token_count = tokenizer.count_tokens(&markdown);
+            let sha256 = sha256_hex(markdown.as_bytes());
+            let step_id = plan
+                .steps
+                .first()
+                .map(|step| step.step_id.clone())
+                .unwrap_or_else(|| "001".to_string());
+            return Ok(vec![RenderedPrompt {
+                step_id: step_id.clone(),
+                file_name: format!("prompt-{step_id}.md"),
+                markdown,
+                token_count,
+                sha256,
+            }]);
+        }
+        _ => {}
     }
     let renderer = PromptRenderer::new()?;
 

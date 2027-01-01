@@ -6,13 +6,15 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::graph::{Graph, GraphNode};
+use crate::arch::Arch;
+use crate::graph::{BinaryInfo, Graph, GraphNode};
 use crate::plan::Plan;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffKind {
     Graph,
     Plan,
+    Arch,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -184,10 +186,66 @@ pub struct PlanDiff {
     pub removed_edge_stubs: Vec<EdgeSummary>,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ArchTagDiff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub common: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ArchCapabilityDiff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<String>,
+    pub common: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ArchTrustBoundaryDiff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<String>,
+    pub before: BTreeMap<String, String>,
+    pub after: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ArchSubsystemEdgeChange {
+    #[serde(rename = "from")]
+    pub from: String,
+    pub to: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ArchSubsystemDiff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub counts_before: BTreeMap<String, usize>,
+    pub counts_after: BTreeMap<String, usize>,
+    pub edges_added: Vec<ArchSubsystemEdgeChange>,
+    pub edges_removed: Vec<ArchSubsystemEdgeChange>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ArchDiff {
+    pub kind: String,
+    pub identical: bool,
+    pub left: BinaryInfo,
+    pub right: BinaryInfo,
+    pub metadata_changes: Vec<MetadataChange>,
+    pub archetypes: ArchTagDiff,
+    pub capabilities: ArchCapabilityDiff,
+    pub trust_boundaries: ArchTrustBoundaryDiff,
+    pub subsystems: ArchSubsystemDiff,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DiffOutput {
     Graph(GraphDiff),
     Plan(PlanDiff),
+    Arch(Box<ArchDiff>),
 }
 
 impl DiffOutput {
@@ -195,6 +253,7 @@ impl DiffOutput {
         match self {
             DiffOutput::Graph(diff) => diff.identical,
             DiffOutput::Plan(diff) => diff.identical,
+            DiffOutput::Arch(diff) => diff.identical,
         }
     }
 
@@ -206,6 +265,9 @@ impl DiffOutput {
             DiffOutput::Plan(diff) => {
                 serde_json::to_string_pretty(diff).context("failed to serialize plan diff")?
             }
+            DiffOutput::Arch(diff) => {
+                serde_json::to_string_pretty(diff).context("failed to serialize arch diff")?
+            }
         };
         json.push('\n');
         Ok(json)
@@ -215,6 +277,7 @@ impl DiffOutput {
         match self {
             DiffOutput::Graph(diff) => graph_diff_text(diff),
             DiffOutput::Plan(diff) => plan_diff_text(diff),
+            DiffOutput::Arch(diff) => arch_diff_text(diff),
         }
     }
 }
@@ -227,6 +290,7 @@ fn kind_label(kind: DiffKind) -> &'static str {
     match kind {
         DiffKind::Graph => "graph",
         DiffKind::Plan => "plan",
+        DiffKind::Arch => "arch",
     }
 }
 
@@ -236,6 +300,11 @@ fn detect_kind(text: &str, path: &Path) -> Result<DiffKind> {
     let Some(object) = value.as_object() else {
         bail!("{} is not a JSON object", path.display());
     };
+    if object.get("layer").and_then(Value::as_str) == Some("arch")
+        || (object.contains_key("archetype_tags") && object.contains_key("subsystems"))
+    {
+        return Ok(DiffKind::Arch);
+    }
     if object.contains_key("steps") && object.contains_key("mode") {
         return Ok(DiffKind::Plan);
     }
@@ -243,7 +312,7 @@ fn detect_kind(text: &str, path: &Path) -> Result<DiffKind> {
         return Ok(DiffKind::Graph);
     }
     bail!(
-        "could not auto-detect artifact kind for {}; pass --kind graph or --kind plan",
+        "could not auto-detect artifact kind for {}; pass --kind graph, --kind plan, or --kind arch",
         path.display()
     )
 }
@@ -284,6 +353,16 @@ pub fn diff_paths(left: &Path, right: &Path, kind: Option<DiffKind>) -> Result<D
             let right_plan: Plan = serde_json::from_str(&right_text)
                 .with_context(|| format!("failed to parse plan {}", right.display()))?;
             Ok(DiffOutput::Plan(diff_plans(&left_plan, &right_plan)))
+        }
+        DiffKind::Arch => {
+            let left_arch: Arch = serde_json::from_str(&left_text)
+                .with_context(|| format!("failed to parse arch {}", left.display()))?;
+            let right_arch: Arch = serde_json::from_str(&right_text)
+                .with_context(|| format!("failed to parse arch {}", right.display()))?;
+            Ok(DiffOutput::Arch(Box::new(diff_archs(
+                &left_arch,
+                &right_arch,
+            ))))
         }
     }
 }
@@ -1007,6 +1086,357 @@ fn plan_diff_text(diff: &PlanDiff) -> String {
     out
 }
 
+fn arch_metadata_fields(arch: &Arch) -> BTreeMap<String, Value> {
+    let mut fields = BTreeMap::new();
+    fields.insert(
+        "binary.sha256".to_string(),
+        Value::String(arch.binary.sha256.clone()),
+    );
+    fields.insert(
+        "binary.name".to_string(),
+        Value::String(arch.binary.name.clone()),
+    );
+    fields.insert(
+        "tool.zword_version".to_string(),
+        Value::String(arch.tool.zword_version.clone()),
+    );
+    fields.insert(
+        "tool.tokenizer".to_string(),
+        Value::String(arch.tool.tokenizer.clone()),
+    );
+    fields.insert(
+        "tool.tokenizer_version".to_string(),
+        Value::String(arch.tool.tokenizer_version.clone()),
+    );
+    fields.insert(
+        "tool.prompt_template_version".to_string(),
+        Value::String(arch.tool.prompt_template_version.clone()),
+    );
+    fields.insert(
+        "tool.prompt_template_sha256".to_string(),
+        Value::String(arch.tool.prompt_template_sha256.clone()),
+    );
+    fields
+}
+
+fn flat_trust_boundaries(arch: &Arch) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (section, facts) in [
+        ("untrusted_inputs", &arch.trust_boundaries.untrusted_inputs),
+        ("side_effects", &arch.trust_boundaries.side_effects),
+    ] {
+        for (key, fact) in facts {
+            out.insert(format!("{section}.{key}"), fact.status.clone());
+        }
+    }
+    out
+}
+
+pub fn diff_archs(left: &Arch, right: &Arch) -> ArchDiff {
+    let left_fields = arch_metadata_fields(left);
+    let right_fields = arch_metadata_fields(right);
+    let field_names: BTreeSet<String> = left_fields
+        .keys()
+        .chain(right_fields.keys())
+        .cloned()
+        .collect();
+    let mut metadata_changes = Vec::new();
+    for field in field_names {
+        let left_value = left_fields.get(&field).cloned().unwrap_or(Value::Null);
+        let right_value = right_fields.get(&field).cloned().unwrap_or(Value::Null);
+        if left_value != right_value {
+            metadata_changes.push(MetadataChange {
+                field,
+                left: left_value,
+                right: right_value,
+            });
+        }
+    }
+
+    let left_tags: BTreeSet<String> = left
+        .archetype_tags
+        .iter()
+        .map(|tag| tag.tag.clone())
+        .collect();
+    let right_tags: BTreeSet<String> = right
+        .archetype_tags
+        .iter()
+        .map(|tag| tag.tag.clone())
+        .collect();
+    let archetypes = ArchTagDiff {
+        added: right_tags.difference(&left_tags).cloned().collect(),
+        removed: left_tags.difference(&right_tags).cloned().collect(),
+        common: left_tags.intersection(&right_tags).cloned().collect(),
+    };
+
+    let left_caps: BTreeSet<String> = left.capabilities.keys().cloned().collect();
+    let right_caps: BTreeSet<String> = right.capabilities.keys().cloned().collect();
+    let capability_signature = |arch: &Arch, key: &str| -> Option<(String, String)> {
+        arch.capabilities.get(key).map(|capability| {
+            (
+                capability.provenance.clone(),
+                capability.reachability.clone(),
+            )
+        })
+    };
+    let changed_caps: Vec<String> = left_caps
+        .intersection(&right_caps)
+        .filter(|key| capability_signature(left, key) != capability_signature(right, key))
+        .cloned()
+        .collect();
+    let capabilities = ArchCapabilityDiff {
+        added: right_caps.difference(&left_caps).cloned().collect(),
+        removed: left_caps.difference(&right_caps).cloned().collect(),
+        changed: changed_caps,
+        common: left_caps.intersection(&right_caps).cloned().collect(),
+    };
+
+    let left_boundaries = flat_trust_boundaries(left);
+    let right_boundaries = flat_trust_boundaries(right);
+    let boundary_keys: BTreeSet<String> = left_boundaries
+        .keys()
+        .chain(right_boundaries.keys())
+        .cloned()
+        .collect();
+    let mut boundary_added = Vec::new();
+    let mut boundary_removed = Vec::new();
+    let mut boundary_changed = Vec::new();
+    for key in &boundary_keys {
+        match (left_boundaries.get(key), right_boundaries.get(key)) {
+            (None, Some(_)) => boundary_added.push(key.clone()),
+            (Some(_), None) => boundary_removed.push(key.clone()),
+            (Some(before), Some(after)) if before != after => boundary_changed.push(key.clone()),
+            _ => {}
+        }
+    }
+    let trust_boundaries = ArchTrustBoundaryDiff {
+        added: boundary_added,
+        removed: boundary_removed,
+        changed: boundary_changed,
+        before: left_boundaries,
+        after: right_boundaries,
+    };
+
+    let subsystem_counts = |arch: &Arch| -> BTreeMap<String, usize> {
+        arch.subsystems
+            .subsystems
+            .iter()
+            .map(|item| (item.name.clone(), item.function_count))
+            .collect()
+    };
+    let subsystem_edges = |arch: &Arch| -> BTreeMap<(String, String), usize> {
+        arch.subsystems
+            .inter_subsystem_edges
+            .iter()
+            .map(|edge| ((edge.from.clone(), edge.to.clone()), edge.count))
+            .collect()
+    };
+    let left_counts = subsystem_counts(left);
+    let right_counts = subsystem_counts(right);
+    let left_edges = subsystem_edges(left);
+    let right_edges = subsystem_edges(right);
+    let left_subs: BTreeSet<String> = left_counts.keys().cloned().collect();
+    let right_subs: BTreeSet<String> = right_counts.keys().cloned().collect();
+    let edges_added: Vec<ArchSubsystemEdgeChange> = right_edges
+        .iter()
+        .filter(|(key, _)| !left_edges.contains_key(*key))
+        .map(|((from, to), count)| ArchSubsystemEdgeChange {
+            from: from.clone(),
+            to: to.clone(),
+            count: *count,
+        })
+        .collect();
+    let edges_removed: Vec<ArchSubsystemEdgeChange> = left_edges
+        .iter()
+        .filter(|(key, _)| !right_edges.contains_key(*key))
+        .map(|((from, to), count)| ArchSubsystemEdgeChange {
+            from: from.clone(),
+            to: to.clone(),
+            count: *count,
+        })
+        .collect();
+    let subsystems = ArchSubsystemDiff {
+        added: right_subs.difference(&left_subs).cloned().collect(),
+        removed: left_subs.difference(&right_subs).cloned().collect(),
+        counts_before: left_counts,
+        counts_after: right_counts,
+        edges_added,
+        edges_removed,
+    };
+
+    let identical = metadata_changes.is_empty()
+        && archetypes.added.is_empty()
+        && archetypes.removed.is_empty()
+        && capabilities.added.is_empty()
+        && capabilities.removed.is_empty()
+        && capabilities.changed.is_empty()
+        && trust_boundaries.added.is_empty()
+        && trust_boundaries.removed.is_empty()
+        && trust_boundaries.changed.is_empty()
+        && subsystems.added.is_empty()
+        && subsystems.removed.is_empty()
+        && subsystems.edges_added.is_empty()
+        && subsystems.edges_removed.is_empty()
+        && subsystems.counts_before == subsystems.counts_after;
+
+    ArchDiff {
+        kind: "arch".to_string(),
+        identical,
+        left: left.binary.clone(),
+        right: right.binary.clone(),
+        metadata_changes,
+        archetypes,
+        capabilities,
+        trust_boundaries,
+        subsystems,
+    }
+}
+
+fn arch_diff_text(diff: &ArchDiff) -> String {
+    let mut lines = vec![format!(
+        "arch diff: {}",
+        if diff.identical {
+            "identical"
+        } else {
+            "changed"
+        }
+    )];
+    push_metadata_changes(&mut lines, &diff.metadata_changes);
+    if !diff.archetypes.added.is_empty() || !diff.archetypes.removed.is_empty() {
+        lines.push(format!(
+            "role_tags ({} added, {} removed):",
+            diff.archetypes.added.len(),
+            diff.archetypes.removed.len()
+        ));
+        for tag in &diff.archetypes.added {
+            lines.push(format!("  + {tag}"));
+        }
+        for tag in &diff.archetypes.removed {
+            lines.push(format!("  - {tag}"));
+        }
+    }
+    if !diff.capabilities.added.is_empty()
+        || !diff.capabilities.removed.is_empty()
+        || !diff.capabilities.changed.is_empty()
+    {
+        lines.push(format!(
+            "capabilities ({} added, {} removed, {} changed):",
+            diff.capabilities.added.len(),
+            diff.capabilities.removed.len(),
+            diff.capabilities.changed.len()
+        ));
+        for name in &diff.capabilities.added {
+            lines.push(format!("  + {name}"));
+        }
+        for name in &diff.capabilities.removed {
+            lines.push(format!("  - {name}"));
+        }
+        for name in &diff.capabilities.changed {
+            lines.push(format!("  ~ {name}"));
+        }
+    }
+    if !diff.trust_boundaries.added.is_empty()
+        || !diff.trust_boundaries.removed.is_empty()
+        || !diff.trust_boundaries.changed.is_empty()
+    {
+        lines.push(format!(
+            "trust_boundaries ({} added, {} removed, {} changed):",
+            diff.trust_boundaries.added.len(),
+            diff.trust_boundaries.removed.len(),
+            diff.trust_boundaries.changed.len()
+        ));
+        for key in &diff.trust_boundaries.added {
+            lines.push(format!(
+                "  + {key}: {}",
+                diff.trust_boundaries
+                    .after
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default()
+            ));
+        }
+        for key in &diff.trust_boundaries.removed {
+            lines.push(format!(
+                "  - {key}: {}",
+                diff.trust_boundaries
+                    .before
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default()
+            ));
+        }
+        for key in &diff.trust_boundaries.changed {
+            lines.push(format!(
+                "  ~ {key}: {} -> {}",
+                diff.trust_boundaries
+                    .before
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default(),
+                diff.trust_boundaries
+                    .after
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default()
+            ));
+        }
+    }
+    if !diff.subsystems.added.is_empty()
+        || !diff.subsystems.removed.is_empty()
+        || diff.subsystems.counts_before != diff.subsystems.counts_after
+        || !diff.subsystems.edges_added.is_empty()
+        || !diff.subsystems.edges_removed.is_empty()
+    {
+        lines.push(format!(
+            "subsystems ({} added, {} removed):",
+            diff.subsystems.added.len(),
+            diff.subsystems.removed.len()
+        ));
+        for name in &diff.subsystems.added {
+            lines.push(format!("  + {name}"));
+        }
+        for name in &diff.subsystems.removed {
+            lines.push(format!("  - {name}"));
+        }
+        let names: BTreeSet<&String> = diff
+            .subsystems
+            .counts_before
+            .keys()
+            .chain(diff.subsystems.counts_after.keys())
+            .collect();
+        for name in names {
+            let before = diff.subsystems.counts_before.get(name);
+            let after = diff.subsystems.counts_after.get(name);
+            if before != after {
+                lines.push(format!(
+                    "  ~ {name}: {} -> {}",
+                    before
+                        .map(usize::to_string)
+                        .unwrap_or_else(|| "absent".to_string()),
+                    after
+                        .map(usize::to_string)
+                        .unwrap_or_else(|| "absent".to_string())
+                ));
+            }
+        }
+        for edge in &diff.subsystems.edges_added {
+            lines.push(format!(
+                "  + edge {} -> {} ({})",
+                edge.from, edge.to, edge.count
+            ));
+        }
+        for edge in &diff.subsystems.edges_removed {
+            lines.push(format!(
+                "  - edge {} -> {} ({})",
+                edge.from, edge.to, edge.count
+            ));
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1266,5 +1696,89 @@ mod tests {
         assert_eq!(changed["digest_sha256_changed"], true);
         assert_eq!(changed["from_digest_sha256"], "2".repeat(64));
         assert_eq!(changed["to_digest_sha256"], "1".repeat(64));
+    }
+
+    #[test]
+    fn arch_diff_reports_tags_capabilities_boundaries_and_subsystems() {
+        use crate::arch::{
+            build_arch, ArchCapability, ArchTag, BoundaryFact, ReachabilityDetail, SubsystemEdge,
+        };
+        let graph = graph_fixture();
+        let plan = plan_fixture();
+        let left = build_arch(&graph, &BTreeMap::new(), &plan);
+        let mut right = left.clone();
+        right.binary.sha256 = "def".to_string();
+        right.archetype_tags.push(ArchTag {
+            tag: "cli_tool".to_string(),
+            rule_id: "TAG-ROLE-001".to_string(),
+            description: "CLI".to_string(),
+            evidence: vec!["imp:getopt_long".to_string()],
+            constant_matches: Vec::new(),
+        });
+        right.capabilities.insert(
+            "cli_option_parsing".to_string(),
+            ArchCapability {
+                predicate_rule: "CAP-cli_option_parsing".to_string(),
+                description: "CLI".to_string(),
+                provenance: "observed".to_string(),
+                reachability: "included".to_string(),
+                reachability_detail: ReachabilityDetail {
+                    matched: 1,
+                    reachable: 1,
+                    included: 1,
+                    budget_starved: 0,
+                    unreachable_from_entry: 0,
+                },
+                evidence: vec!["imp:getopt_long".to_string()],
+                matched_imports: vec!["imp:getopt_long".to_string()],
+                matched_strings: Vec::new(),
+                constant_matches: Vec::new(),
+            },
+        );
+        right.trust_boundaries.side_effects.insert(
+            "network".to_string(),
+            BoundaryFact {
+                status: "observed".to_string(),
+                provenance: "observed".to_string(),
+                ..BoundaryFact::default()
+            },
+        );
+        right.subsystems.subsystems[0].function_count += 1;
+        right.subsystems.inter_subsystem_edges.push(SubsystemEdge {
+            from: "core_or_misc".to_string(),
+            to: "unreachable_or_indirect".to_string(),
+            count: 2,
+        });
+        let diff = diff_archs(&left, &right);
+        assert!(!diff.identical);
+        assert_eq!(diff.archetypes.added, vec!["cli_tool".to_string()]);
+        assert_eq!(
+            diff.capabilities.added,
+            vec!["cli_option_parsing".to_string()]
+        );
+        assert_eq!(
+            diff.trust_boundaries.changed,
+            vec!["side_effects.network".to_string()]
+        );
+        assert_eq!(diff.metadata_changes.len(), 1);
+        assert_eq!(diff.subsystems.edges_added.len(), 1);
+        let text = DiffOutput::Arch(Box::new(diff.clone())).to_text();
+        assert!(text.contains("arch diff: changed"));
+        assert!(text.contains("+ cli_tool"));
+        assert!(text.contains("+ cli_option_parsing"));
+        assert!(text.contains("~ side_effects.network: absent_verified -> observed"));
+        assert!(text.contains("+ edge core_or_misc -> unreachable_or_indirect (2)"));
+        let json = DiffOutput::Arch(Box::new(diff)).to_json_string().unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["kind"], "arch");
+        assert_eq!(value["identical"], false);
+        assert_eq!(value["archetypes"]["added"][0], "cli_tool");
+        assert_eq!(value["subsystems"]["edges_added"][0]["count"], 2);
+        let identical = diff_archs(&left, &left);
+        assert!(identical.identical);
+        assert_eq!(
+            DiffOutput::Arch(Box::new(identical)).to_text(),
+            "arch diff: identical\n"
+        );
     }
 }
