@@ -20,9 +20,9 @@ artifacts, and verifies model-cited node IDs against SQLite. Every stage up to
 and including prompt files and packed map-reduce prompts is byte-for-byte
 reproducible; only the external LLM inference step is non-deterministic.
 
-## Status (v0.6.1)
+## Status (v0.6.2)
 
-- **Current release:** `v0.6.1`.
+- **Current release:** `v0.6.2`.
 - **Prompt template:** version `7`, SHA-256
   `d6b1cf8d2c781845d3afab34c693599d86f797ae837436ac7fdc31756b72becc`.
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
@@ -113,7 +113,7 @@ such as GNU grep.
   or sensitive data from the target binary. Review prompts before sending them
   to external services, use a local model or offline flow for confidential
   targets, and do not send material without authorization.
-- **Current compatibility limits.** `v0.6.1` is verified on x86-64 Linux ELF
+- **Current compatibility limits.** `v0.6.2` is verified on x86-64 Linux ELF
   binaries (on a Linux host). ARM64 ELF, PE, and Mach-O targets are not yet
   covered by repository fixtures or tests.
 - **User-supplied signature sets.** `--sig-db` accepts only user-supplied
@@ -873,7 +873,7 @@ recovered directly from mapped read-only ELF64 bytes (`string_provenance:
 `[truncated]` prompt marker if the cap or mapping fails. See
 [`docs/zword-cli.md`](docs/zword-cli.md).
 
-The prompt template is versioned (`7` in v0.6.1), and its SHA-256 is recorded
+The prompt template is versioned (`7` in v0.6.2), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes
 `tokenizer`, `tokenizer_version`, `prompt_template_version`,
 `prompt_template_sha256`, `sig_db_sha256`, and `sig_db_provenance` alongside
@@ -921,7 +921,7 @@ tests cover exact rendered bytes.
 
 Planned work from `v0.7.0` through `v1.0.0` is tracked in
 [`ROADMAP.md`](ROADMAP.md). Roadmap items are planned and subject to change;
-only the features documented in this README are implemented in `v0.6.1`.
+only the features documented in this README are implemented in `v0.6.2`.
 
 ## Development & Verification
 

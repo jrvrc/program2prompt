@@ -747,6 +747,92 @@ fn check_citations_reports_valid_missing_and_stdin_inputs() {
 }
 
 #[test]
+fn check_citations_handles_non_ascii_rendered_prompt_deterministically() {
+    let temp = TempDir::new().unwrap();
+    let input = write_input_binary(temp.path(), "synthetic-non-ascii-citations-binary");
+    let mut fixture: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(fixture_path("small.json")).unwrap()).unwrap();
+    fixture["strings"][0]["value"] =
+        serde_json::json!("hello →🦀 äöüß 日本語 「fn:0x401000」 — imp:puts");
+    let unicode_fixture = temp.path().join("unicode-fixture.json");
+    fs::write(
+        &unicode_fixture,
+        serde_json::to_string_pretty(&fixture).unwrap() + "\n",
+    )
+    .unwrap();
+
+    let db_path = temp.path().join("unicode-citations.db");
+    let output = Command::new(binary_path())
+        .arg("extract")
+        .arg(&input)
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--fixture")
+        .arg(&unicode_fixture)
+        .output()
+        .unwrap();
+    assert_success(&output);
+
+    let out_dir = temp.path().join("unicode-build");
+    let output = run_build(&input, &unicode_fixture, 5000, &[], &out_dir);
+    assert_success(&output);
+    let prompt_path = out_dir.join("prompt-001.md");
+    let prompt = fs::read_to_string(&prompt_path).unwrap();
+    assert!(prompt.contains('→'));
+    assert!(prompt.contains('🦀'));
+    assert!(prompt.contains('ä'));
+
+    let run_check = || {
+        Command::new(binary_path())
+            .arg("check-citations")
+            .arg("--db")
+            .arg(&db_path)
+            .arg("--input")
+            .arg(&prompt_path)
+            .output()
+            .unwrap()
+    };
+    let first = run_check();
+    assert_success(&first);
+    let second = run_check();
+    assert_success(&second);
+    assert_eq!(first.stdout, second.stdout);
+    let report: CitationReport = serde_json::from_slice(&first.stdout).unwrap();
+    assert!(report.missing.is_empty());
+    assert!(report.counts.valid > 0);
+    assert!(report.valid.contains(&"fn:0x401000".to_string()));
+    assert!(report.valid.contains(&"imp:puts".to_string()));
+
+    // Direct non-ASCII text adjacent to known and missing IDs also returns
+    // valid JSON deterministically without panicking.
+    let adjacent = temp.path().join("adjacent.txt");
+    fs::write(
+        &adjacent,
+        "→fn:0x401000— 🦀imp:puts 「str:0x402000」 äöüß 日本語 🦀imp:missing—\n",
+    )
+    .unwrap();
+    let first = Command::new(binary_path())
+        .arg("check-citations")
+        .arg("--db")
+        .arg(&db_path)
+        .arg("--input")
+        .arg(&adjacent)
+        .output()
+        .unwrap();
+    assert!(!first.status.success());
+    let report: CitationReport = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(
+        report.valid,
+        vec![
+            "fn:0x401000".to_string(),
+            "imp:puts".to_string(),
+            "str:0x402000".to_string(),
+        ]
+    );
+    assert_eq!(report.missing, vec!["imp:missing".to_string()]);
+}
+
+#[test]
 fn entry_seed_resolves_symbol_rich_and_stripped_callbacks() {
     let temp = TempDir::new().unwrap();
     let input = write_input_binary(temp.path(), "synthetic-entry-resolution-binary");
@@ -2440,6 +2526,36 @@ fn pack_reduce_validates_schema_citations_fencing_and_budget() {
         sha256_hex(&read(&packed_a)),
         sha256_hex(&read(&packed_b)),
         "pack-reduce output must be byte-identical across runs"
+    );
+
+    // Valid leaf summaries with non-ASCII text adjacent to citations must not
+    // panic citation scanning and remain deterministic.
+    let unicode_summary = |step_id: &str| {
+        serde_json::json!({
+            "step_id": step_id,
+            "summary": format!(
+                "Leaf {step_id}: äöüß 日本語 →fn:0x401000— 「imp:puts」 🦀"
+            ),
+            "behaviors": ["Prüft →fn:0x401000—"],
+            "key_calls": ["“fn:0x401000”", "🦀imp:puts"],
+            "uncertainties": ["– maybe —"],
+            "cited_ids": ["fn:0x401000", "imp:puts"]
+        })
+    };
+    let unicode_dir = temp.path().join("summaries-unicode");
+    write_summaries(&unicode_dir, &|step_id| unicode_summary(step_id));
+    let packed_u_a = temp.path().join("packed-unicode-a.md");
+    let output = run_pack(&unicode_dir, &packed_u_a, &[]);
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("missing_citations=0"));
+    let packed_u_b = temp.path().join("packed-unicode-b.md");
+    let output = run_pack(&unicode_dir, &packed_u_b, &[]);
+    assert_success(&output);
+    assert_eq!(
+        sha256_hex(&read(&packed_u_a)),
+        sha256_hex(&read(&packed_u_b)),
+        "non-ASCII pack-reduce output must be byte-identical across runs"
     );
 
     // Missing leaf file.
