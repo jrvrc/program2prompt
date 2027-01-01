@@ -1,13 +1,13 @@
 # program2prompt Roadmap
 
-This roadmap covers shipped work through `v0.6.0` and planned work from `v0.7.0` through `v1.0.0`.
+This roadmap covers shipped work through `v0.7.0` and planned work from `v0.8.0` through `v1.0.0`.
 
-> **Status of future versions:** every milestone for `v0.7.0` and later is
+> **Status of future versions:** every milestone for `v0.8.0` and later is
 > **planned** and subject to change based on real-binary testing, upstream
 > `zword` capabilities, and compatibility constraints. Only features
 > documented in [`README.md`](README.md) are implemented today.
 
-## Shipped (v0.1.0 – v0.6.0)
+## Shipped (v0.1.0 – v0.7.0)
 
 - **`v0.1.0`** — Deterministic `zword 0.2.6` extraction → canonical graph →
   budgeted plan → rendered prompt pipeline with fixture-backed CI tests.
@@ -36,11 +36,28 @@ This roadmap covers shipped work through `v0.6.0` and planned work from `v0.7.0`
   (polynomial / table-prefix bytes in `.rodata`) while remaining compact in
   `spec`/`hybrid` styles.
 
-Current verified baseline: pinned `zword 0.2.6`, prompt template `7`,
+- **`v0.7.0`** — Deterministic `--style mini` lossless
+  minified/aliased code with canonical-ID legend, numbered assume
+  deduplication, conservative cast simplification, explicit
+  `omitted_unreachable` accounting in `plan.json`, and `--keep-unreachable`;
+  `--style spec` upgrade with bounded read-only ELF64 `struct option[]`
+  parsing (`provenance: binary_bytes_struct`) and deterministic required C
+  header derivation from observed imports; `--style arch` architectural
+  triage/security blueprint with canonical `arch.json`, self-owned structural
+  role tags, composable capability predicates, static-only negative trust
+  boundaries, deterministic 1–2 hop subsystem affinity with reachable
+  `core_or_misc` separated from `unreachable_or_indirect`, sanitized Mermaid
+  gating, and `diff --kind arch`; prompt template v8. Verified byte-identical
+  fresh-store artifacts, `check-citations` (`rc=0`, `missing=0`), and
+  style-size comparisons on `/usr/bin/grep` and `binary_A_stripped`; `mini`
+  chosen as the reconstruction Pareto winner and `arch` as the upgraded triage
+  blueprint from the verified prototype benchmark.
+
+Current verified baseline: pinned `zword 0.2.6`, prompt template `8`, v0.7.0,
 x86-64 Linux ELF real-binary testing (including `/usr/bin/grep`), and
 byte-identical artifacts across repeated runs.
 
-## v0.7.0 — Deeper Program Analysis & Pluggable Backends (**planned**)
+## v0.8.0 — Deeper Program Analysis, Pluggable Backends & Output Formats (**planned**)
 
 - **Inferred indirect-flow edges.** Add deterministic heuristics for indirect
   calls, callbacks, vtables, and global data references. These edges must be
@@ -59,8 +76,6 @@ byte-identical artifacts across repeated runs.
   Joern AST/CFG/PDG analysis for richer slicing, while keeping pure `zword` as
   the zero-JVM default backend. Verify Joern and plugin licenses before
   documenting support, and treat emitted C/CPG output as untrusted input.
-
-## v0.8.0 — Output Formats, Custom Templates & CI/CD Integration (**planned**)
 
 - **Alternative prompt formats and templates.** Support deterministic
   structured JSON/XML prompt artifacts alongside Markdown and a planned

@@ -12,7 +12,7 @@ use crate::plan::{sink_record_line, Plan, PlanEdge, PlanStep, PromptStyle};
 use crate::tokenizer::Tokenizer;
 use crate::util::sha256_hex;
 
-pub const PROMPT_TEMPLATE_VERSION: &str = "7";
+pub const PROMPT_TEMPLATE_VERSION: &str = "8";
 pub const PROMPT_TEMPLATE: &str = include_str!("prompt.hbs");
 
 pub fn prompt_template_sha256() -> String {

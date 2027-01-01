@@ -534,7 +534,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
     let plan: Plan =
         serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan.mode, "map-reduce");
-    assert_eq!(plan.tool.prompt_template_version, "7");
+    assert_eq!(plan.tool.prompt_template_version, "8");
     assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
     assert_eq!(plan.reduce_budget, Some(budget));
     assert!(plan.steps.len() > 2);
@@ -568,7 +568,7 @@ fn map_reduce_plan_is_acyclic_budgeted_deterministic_and_emits_reduce_last() {
             "{file_name} actual {actual_tokens} > budget {}",
             plan.budget
         );
-        assert!(prompt.contains("prompt_template: `7`"));
+        assert!(prompt.contains("prompt_template: `8`"));
         assert!(prompt.contains(&plan.tool.prompt_template_sha256));
     }
     assert_acyclic_steps(&plan);
@@ -1444,7 +1444,7 @@ fn recorded_real_world_fixture_pipeline_is_deterministic() {
 
     let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
     assert!(prompt.contains("zword_version: `0.2.6`"));
-    assert!(prompt.contains("prompt_template: `7`"));
+    assert!(prompt.contains("prompt_template: `8`"));
     assert!(prompt.contains("[status: partial]"));
     assert!(!prompt.contains("[partial]"));
     assert!(!prompt.contains("[status: partial] [partial]"));
@@ -1676,7 +1676,7 @@ fn focus_categories_prioritize_sink_paths_and_report_pruning_accounting() {
     }
 
     let prompt = fs::read_to_string(focused_out.join("prompt-001.md")).unwrap();
-    assert!(prompt.contains("prompt_template: `7`"));
+    assert!(prompt.contains("prompt_template: `8`"));
     assert!(prompt.contains(&format!(
         "- pruning: {}; focus categories=1 requested_sinks=0 matched_sinks=1",
         focused.pruning.summary_line()
@@ -3228,11 +3228,11 @@ fn prompt_styles_spec_and_hybrid_are_deterministic_budgeted_and_escaped() {
         let plan: Plan =
             serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
         assert_eq!(plan.style, style);
-        assert_eq!(plan.tool.prompt_template_version, "7");
+        assert_eq!(plan.tool.prompt_template_version, "8");
         assert_eq!(plan.tool.prompt_template_sha256, render_template_sha256());
         let prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
         assert!(prompt.contains(&format!("- style: `{style}`")));
-        assert!(prompt.contains("prompt_template: `7`"));
+        assert!(prompt.contains("prompt_template: `8`"));
         assert_eq!(
             count_occurrences(&prompt, "<untrusted_text kind=\""),
             count_occurrences(&prompt, "</untrusted_text>"),
@@ -3712,7 +3712,7 @@ fn prompt_style_arch_emits_json_escapes_negatives_and_is_deterministic() {
     let plan: Plan =
         serde_json::from_str(&fs::read_to_string(first.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan.style, "arch");
-    assert_eq!(plan.tool.prompt_template_version, "7");
+    assert_eq!(plan.tool.prompt_template_version, "8");
     let arch_prompt = fs::read_to_string(first.join("prompt-001.md")).unwrap();
     assert!(arch_prompt.contains("- style: `arch`"));
     assert!(arch_prompt.contains("## 1. Role tags"));

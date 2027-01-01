@@ -40,13 +40,13 @@ Build `program2prompt`: a deterministic pipeline that compiles a binary into a c
 - Escape delimiters and wrap `untrusted_text` values inside explicit fences before inserting into prompts.
 - Signature databases (`--sig-db`) are strictly user-supplied; never bundle third-party or system-library signature sets, and ship at most a synthetic/self-owned test fixture.
 
-## Implemented CLI Surface (v0.4.0)
-- `program2prompt extract <binary> --db <path> [--fixture <json>] [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k]`
-- `program2prompt build <binary> --budget <tokens> [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--fixture <json>] [--store <dir>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k]`
+## Implemented CLI Surface (v0.7.0)
+- `program2prompt extract <binary> --db <path> [--fixture <json>] [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k]`
+- `program2prompt build <binary> --budget <tokens> [--reduce-budget <tokens>] [--seed entry|fn:...|imp:...|str:...|glb:...]... [--mode auto|full|slice|skeleton|map-reduce] [--style code|spec|hybrid|mini|arch] [--keep-unreachable] [--direction forward|backward|both] [--focus-category <cat>]... [--sink <id>]... --out <dir> [--fixture <json>] [--store <dir>] [--sig-db <set-file>] [--zword <path>] [--jobs <n>] [--tokenizer heuristic|cl100k|o200k]`
 - `program2prompt inspect --db <path> [--tokenizer heuristic|cl100k|o200k]`
 - `program2prompt check-citations --db <path> --input <text>`
-- `program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget]`
-- `program2prompt diff <left> <right> [--kind auto|graph|plan] [--format text|json] [--exit-code]`
+- `program2prompt pack-reduce --db <path> --plan <plan.json> --summaries <dir> --out <file> [--allow-missing-citations] [--strict-budget] [--reduce-budget <tokens>]`
+- `program2prompt diff <left> <right> [--kind auto|graph|plan|arch] [--format text|json] [--exit-code]`
 
 ## Testing & Verification
 - Every change must pass `cargo fmt --check`, `cargo clippy --locked -- -D warnings`, `cargo test --locked`, and `cargo build --locked --offline`.

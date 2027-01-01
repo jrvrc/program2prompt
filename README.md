@@ -23,11 +23,13 @@ artifacts, and verifies model-cited node IDs against SQLite. Every stage up to
 and including prompt files and packed map-reduce prompts is byte-for-byte
 reproducible; only the external LLM inference step is non-deterministic.
 
-## Status (v0.6.2)
+## Status (v0.7.0)
 
-- **Current release:** `v0.6.2`.
-- **Prompt template:** version `7`, SHA-256
-  `d6b1cf8d2c781845d3afab34c693599d86f797ae837436ac7fdc31756b72becc`.
+- **Current release:** `v0.7.0`.
+- **Prompt template:** version `8`, SHA-256
+  `131f31447415dad45e617845a11219e437fa526b9aa385d1e84580ec65a847d1`
+  (`mini` and `arch` use dedicated deterministic renderers with the same
+  pinned template metadata and untrusted-text rules).
 - **Pinned extractor:** `zword 0.2.6`; the adapter verifies the exact version
   and rejects other versions. Optional user-supplied `--sig-db <set-file>`
   uses `zword libsig-apply --set-file` / `libsig-matches` to tag matched
@@ -116,7 +118,7 @@ such as GNU grep.
   or sensitive data from the target binary. Review prompts before sending them
   to external services, use a local model or offline flow for confidential
   targets, and do not send material without authorization.
-- **Current compatibility limits.** `v0.6.2` is verified on x86-64 Linux ELF
+- **Current compatibility limits.** `v0.7.0` is verified on x86-64 Linux ELF
   binaries (on a Linux host). ARM64 ELF, PE, and Mach-O targets are not yet
   covered by repository fixtures or tests.
 - **User-supplied signature sets.** `--sig-db` accepts only user-supplied
@@ -859,6 +861,49 @@ stripped only for compilation.
 - Because the entire test binary fit inside 16k tokens, `hybrid` added +1,702 tokens over `code` with identical `23/23` scores; it is mainly aimed at larger truncated runs where `code` alone omits functions.
 - This is a small single-binary (`n=1`) benchmark, not a general accuracy guarantee.
 
+### Style Benchmark & Verification (`v0.7.0`)
+
+Prototype zero-tool benchmark on the self-owned stripped 66-function
+`binary_A_stripped` ELF (`--budget 16000 --tokenizer cl100k`), 3 independent
+reconstruction trials per style (`tool_calls_count = 0` on every trial,
+`DeepSeek V4.1 Flash 1214`):
+
+| Style | Tokens (`cl100k`, prototype) | Behavioral trials | Notes |
+| :--- | ---: | :---: | :--- |
+| `code` | 14,589 | 23/23, 23/23, 23/23 | full structural parity |
+| `mini` | 3,755 *(3.88× smaller)* | 23/23, 23/23, 23/23 | all trials full parity, checksum/CRC exact |
+| `spec` (pre-ELF-table prototype) | 2,628 | 12/23, 13/23, 0/23 *(2/3 compile)* | missing `<stdlib.h>` header prompted the v0.7.0 header derivation |
+| `arch` prototype (`arch-v2`) | 803 | 2/23, 2/23, 2/23 | triage/security blueprint, full structural parity |
+
+`mini` was the reconstruction Pareto winner; `arch` is the upgraded
+triage/security/diff blueprint and is not intended for code reconstruction.
+Experimental `trace`/`cfg` prototype lifters were dominated by `mini` on this
+binary and were not added as separate styles.
+
+**Post-integration verification (v0.7.0, no LLM trials rerun):** fresh-store
+extraction/build runs produced byte-identical `graph.json`, `plan.json`,
+`arch.json` (when applicable), and `prompt-001.md` for every listed style on
+both `/usr/bin/grep` and `binary_A_stripped`, and `check-citations` reported
+`rc=0` with `missing=0` on every prompt:
+
+| Binary | Style | Tokens (`cl100k`) | Notes |
+| :--- | :--- | ---: | :--- |
+| `/usr/bin/grep` | `code` | 473,568 | full 293-app-function baseline |
+| `/usr/bin/grep` | `mini` | 164,598 *(2.88× smaller)* | 92/293 app functions kept; 201 omitted unreachable |
+| `/usr/bin/grep` | `mini --keep-unreachable` | 388,868 *(−17.9% vs code)* | pure minification/aliasing/cast/whitespace/assume savings across all 293 app functions |
+| `/usr/bin/grep` | `spec` | 13,027 | includes ELF `struct option[]` + required headers |
+| `/usr/bin/grep` | `arch` | 836 | 5 subsystems, Mermaid emitted, 0/145 omitted static negatives |
+| `binary_A_stripped` | `code` | 14,586 | full 39-app-function baseline |
+| `binary_A_stripped` | `mini` | 3,981 | 6/39 app functions kept; 33 omitted unreachable |
+| `binary_A_stripped` | `mini --keep-unreachable` | 7,512 | all 39 app functions kept |
+| `binary_A_stripped` | `spec` | 3,013 | adds option table + headers vs prototype |
+| `binary_A_stripped` | `arch` | 886 | 4 subsystems, Mermaid emitted |
+
+These are prompt-size/behavioral measurements on the self-owned benchmark
+binary and `/usr/bin/grep`; larger or different binaries may shift the
+`mini`/`spec`/`arch` tradeoff. They are not a general reconstruction accuracy
+guarantee.
+
 ### Output Artifacts & Schemas
 
 `build` writes deterministic JSON and Markdown artifacts:
@@ -943,7 +988,7 @@ recovered directly from mapped read-only ELF64 bytes (`string_provenance:
 `[truncated]` prompt marker if the cap or mapping fails. See
 [`docs/zword-cli.md`](docs/zword-cli.md).
 
-The prompt template is versioned (`7` in v0.6.2), and its SHA-256 is recorded
+The prompt template is versioned (`8` in v0.7.0), and its SHA-256 is recorded
 in both `plan.json` and every prompt header. SQLite `meta` includes
 `tokenizer`, `tokenizer_version`, `prompt_template_version`,
 `prompt_template_sha256`, `sig_db_sha256`, and `sig_db_provenance` alongside
@@ -989,9 +1034,9 @@ tests cover exact rendered bytes.
 
 ## Roadmap
 
-Planned work from `v0.7.0` through `v1.0.0` is tracked in
+Planned work from `v0.8.0` through `v1.0.0` is tracked in
 [`ROADMAP.md`](ROADMAP.md). Roadmap items are planned and subject to change;
-only the features documented in this README are implemented in `v0.6.2`.
+only the features documented in this README are implemented in `v0.7.0`.
 
 ## Development & Verification
 

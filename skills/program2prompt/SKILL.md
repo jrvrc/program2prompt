@@ -2,7 +2,7 @@
 name: program2prompt
 description: Deterministic binary-to-prompt compiler powered by zword. Use when analyzing or triaging compiled binaries (especially stripped x86-64 Linux ELF executables), generating token-budgeted LLM prompts (code, compact spec, hybrid, lossless minified/aliased mini, or architectural arch blueprint style) from canonical call/xref graphs, recovering zword-truncated long strings, scanning read-only bytes for published-standard constants, tracing callers to sensitive imports/strings/globals, reserving per-sink shortest paths, diffing graph.json, plan.json, or arch.json artifacts, packing map-reduce leaf summaries with separate reduce budgets, applying user-supplied library signature sets, or verifying cited binary node IDs (fn:0x..., imp:..., str:0x..., glb:0x...) with check-citations.
 license: Apache-2.0
-compatibility: Requires the program2prompt CLI (v0.6.1) and pinned zword 0.2.6 for real binary extraction; --fixture allows offline use without zword. Tokenizers cl100k and o200k use embedded BPE tables and need no runtime downloads. Verified on x86-64 Linux ELF binaries only; optional --sig-db uses zword libsig set files and never bundles signature sets.
+compatibility: Requires the program2prompt CLI (v0.7.0) and pinned zword 0.2.6 for real binary extraction; --fixture allows offline use without zword. Tokenizers cl100k and o200k use embedded BPE tables and need no runtime downloads. Verified on x86-64 Linux ELF binaries only; optional --sig-db uses zword libsig set files and never bundles signature sets.
 ---
 
 # program2prompt
@@ -20,7 +20,7 @@ Deterministic pipeline: `extract → graph/SCC → budgeted plan → rendered Ma
 Verify tools and do not guess flags:
 
 ```bash
-program2prompt --version   # expected: program2prompt 0.6.1
+program2prompt --version   # expected: program2prompt 0.7.0
 zword --version            # expected: zword 0.2.6 for real extraction
 program2prompt --help
 program2prompt <subcommand> --help
@@ -162,7 +162,7 @@ program2prompt check-citations --db ./out/program.db --input ./analysis.md
 
 `--input -` reads from stdin. Output is sorted JSON with `valid`, `missing`, and `counts`; the command exits non-zero if any cited ID is missing (and exits `0` if all cited IDs exist or no IDs are found). Fix or remove every ID listed under `missing` before presenting conclusions. Note that `check-citations` verifies ID existence only, not the semantic truth of surrounding prose.
 
-## Known limitations (v0.6.1)
+## Known limitations (v0.7.0)
 
 - Real-binary extraction/planning is verified on **x86-64 Linux ELF** binaries with pinned `zword 0.2.6`; ARM64 ELF, PE, and Mach-O remain unvalidated by repository fixtures or tests.
 - Signature classification is optional and strictly user-supplied (`--sig-db`); no signature sets are bundled. Without `--sig-db` (or in `--fixture` mode, where library flags are `inferred`) classification relies on thunk/CRT heuristics.

@@ -1719,7 +1719,7 @@ mod tests {
                 sig_db_provenance: "none".to_string(),
                 tokenizer: "p2p-heuristic".to_string(),
                 tokenizer_version: "1".to_string(),
-                prompt_template_version: "7".to_string(),
+                prompt_template_version: "8".to_string(),
                 prompt_template_sha256: "tpl".to_string(),
             },
             nodes: vec![
